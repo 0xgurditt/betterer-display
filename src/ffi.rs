@@ -70,6 +70,9 @@ unsafe extern "C" {
     fn bd_login_item_set(enabled: bool) -> bool;
     fn bd_pip_open(display: u32);
     fn bd_display_under_cursor() -> u32;
+    fn bd_window_apply_glass(ns_view: *mut std::ffi::c_void, corner_radius: f64);
+    fn bd_outside_click_monitor_start(cb: extern "C" fn());
+    fn bd_outside_click_monitor_stop();
 }
 
 fn c_string(buf: &[c_char]) -> String {
@@ -262,4 +265,24 @@ pub fn set_login_item(enabled: bool) -> bool {
 
 pub fn open_pip(display: u32) {
     unsafe { bd_pip_open(display) }
+}
+
+// ----- Window chrome -----------------------------------------------------------
+
+/// Adds a Liquid Glass background behind a GPUI window.
+pub fn apply_glass(window: &gpui::Window, corner_radius: f64) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = HasWindowHandle::window_handle(window) {
+        if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
+            unsafe { bd_window_apply_glass(appkit.ns_view.as_ptr(), corner_radius) };
+        }
+    }
+}
+
+pub fn start_outside_click_monitor(cb: extern "C" fn()) {
+    unsafe { bd_outside_click_monitor_start(cb) }
+}
+
+pub fn stop_outside_click_monitor() {
+    unsafe { bd_outside_click_monitor_stop() }
 }

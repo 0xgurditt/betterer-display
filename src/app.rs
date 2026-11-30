@@ -90,6 +90,7 @@ pub fn run() {
 fn dispatch(event: Event, cx: &mut App) {
     match event {
         Event::StatusClicked { display, x, y, w, h } => toggle_panel(display, x, y, w, h, cx),
+        Event::OutsideClick => close_panel(cx),
         other => {
             let controller = cx.global::<Shell>().controller.clone();
             controller.update(cx, |c, cx| c.handle_event(other, cx));
@@ -99,9 +100,13 @@ fn dispatch(event: Event, cx: &mut App) {
 
 pub fn close_panel(cx: &mut App) {
     let shell = cx.global_mut::<Shell>();
-    shell.panel_closed_at = Some(Instant::now());
     if let Some(handle) = shell.panel.take() {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        shell.panel_closed_at = Some(Instant::now());
+        ffi::stop_outside_click_monitor();
+        // Deferred: this often runs while the panel window itself is updating.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        });
     }
 }
 
@@ -138,7 +143,7 @@ fn toggle_panel(display: u32, x: f64, y: f64, w: f64, h: f64, cx: &mut App) {
         is_resizable: false,
         is_minimizable: false,
         display_id: Some(DisplayId::new(display as u64)),
-        window_background: WindowBackgroundAppearance::Opaque,
+        window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
     let handle = cx.open_window(options, |window, cx| {
@@ -148,6 +153,7 @@ fn toggle_panel(display: u32, x: f64, y: f64, w: f64, h: f64, cx: &mut App) {
     match handle {
         Ok(handle) => {
             cx.global_mut::<Shell>().panel = Some(handle.into());
+            ffi::start_outside_click_monitor(events::outside_click_callback);
             cx.activate(true);
         }
         Err(err) => eprintln!("failed to open panel: {err:#}"),
@@ -167,8 +173,10 @@ pub fn open_settings(cx: &mut App) {
         window_bounds: Some(WindowBounds::centered(None, size(px(480.0), px(560.0)), cx)),
         titlebar: Some(TitlebarOptions {
             title: Some("BettererDisplay Settings".into()),
+            appears_transparent: true,
             ..Default::default()
         }),
+        window_background: WindowBackgroundAppearance::Transparent,
         focus: true,
         show: true,
         kind: WindowKind::Normal,

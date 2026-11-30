@@ -469,6 +469,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "raw-window-handle",
  "serde",
  "serde_json",
 ]

@@ -21,6 +21,7 @@ pub enum Event {
     Hotkey(i32),
     Reconfigured,
     DdcRead { display: u32, code: u8, result: ReadResult },
+    OutsideClick,
 }
 
 static SENDER: OnceLock<async_channel::Sender<Event>> = OnceLock::new();
@@ -98,4 +99,8 @@ pub extern "C" fn reconfiguration_callback(_display: u32, flags: u32, _user: *mu
     if flags & BEGIN_CONFIGURATION == 0 {
         send(Event::Reconfigured);
     }
+}
+
+pub extern "C" fn outside_click_callback() {
+    send(Event::OutsideClick);
 }

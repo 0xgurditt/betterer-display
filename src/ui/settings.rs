@@ -18,7 +18,8 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    pub fn new(controller: Entity<Controller>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(controller: Entity<Controller>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::ffi::apply_glass(window, 0.0);
         let subscription = cx.observe(&controller, |_, _, cx| cx.notify());
         Self { controller, _subscription: subscription }
     }
@@ -75,11 +76,12 @@ impl Render for SettingsView {
 
         div()
             .size_full()
-            .bg(theme.background)
             .text_color(theme.foreground)
             .v_flex()
             .gap_1()
-            .p_5()
+            .px_5()
+            .pb_5()
+            .pt_10()
             .child(div().text_lg().font_semibold().child("BettererDisplay"))
             .child(div().text_xs().text_color(theme.muted_foreground).pb_2().child(format!("Version {}", env!("CARGO_PKG_VERSION"))))
             .child(
@@ -153,8 +155,8 @@ impl Render for SettingsView {
                     .gap_3()
                     .mt_2()
                     .p_3()
-                    .rounded_md()
-                    .bg(theme.secondary)
+                    .rounded_lg()
+                    .bg(theme.foreground.opacity(0.06))
                     .child(div().flex_1().text_xs().child(ax_status))
                     .when_not(accessibility, |el| {
                         el.child(Button::new("ax").primary().label("Grant Access").on_click(move |_, _, cx| {

@@ -481,7 +481,7 @@ void bd_status_item_install(bd_status_cb cb) {
         gStatusTarget = [BDStatusTarget new];
         gStatusTarget.callback = cb;
         gStatusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-        NSImage *image = [NSImage imageWithSystemSymbolName:@"sun.max" accessibilityDescription:@"BettererDisplay"];
+        NSImage *image = [NSImage imageWithSystemSymbolName:@"sun.horizon" accessibilityDescription:@"BettererDisplay"];
         image.template = YES;
         gStatusItem.button.image = image;
         gStatusItem.button.toolTip = @"BettererDisplay";
@@ -878,4 +878,73 @@ void bd_pip_open(uint32_t display) {
             [NSApp activateIgnoringOtherApps:YES];
         });
     }];
+}
+
+// MARK: - Window chrome ----------------------------------------------------------
+
+void bd_window_apply_glass(void *ns_view, double corner_radius) {
+    bd_on_main(^{
+        NSView *view = (__bridge NSView *)ns_view;
+        NSWindow *window = view.window;
+        if (!window) return;
+        NSView *content = window.contentView;
+        for (NSView *subview in [content.subviews copy]) {
+            if ([subview.identifier isEqualToString:@"bd.glass"]) [subview removeFromSuperview];
+        }
+
+        NSView *glass = nil;
+        Class glassClass = NSClassFromString(@"NSGlassEffectView");
+        if (glassClass) {
+            glass = [[glassClass alloc] initWithFrame:content.bounds];
+            if ([glass respondsToSelector:@selector(setCornerRadius:)]) {
+                [glass setValue:@(corner_radius) forKey:@"cornerRadius"];
+            }
+        } else {
+            NSVisualEffectView *effect = [[NSVisualEffectView alloc] initWithFrame:content.bounds];
+            effect.material = NSVisualEffectMaterialPopover;
+            effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+            effect.state = NSVisualEffectStateActive;
+            effect.wantsLayer = YES;
+            effect.layer.cornerRadius = corner_radius;
+            effect.layer.masksToBounds = YES;
+            glass = effect;
+        }
+        glass.identifier = @"bd.glass";
+        glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+
+        if (corner_radius > 0) {
+            for (NSView *v in @[ content, view ]) {
+                v.wantsLayer = YES;
+                v.layer.cornerRadius = corner_radius;
+                v.layer.cornerCurve = kCACornerCurveContinuous;
+                v.layer.masksToBounds = YES;
+            }
+            window.hasShadow = YES;
+            [window invalidateShadow];
+        }
+    });
+}
+
+static id gOutsideClickMonitor;
+
+void bd_outside_click_monitor_start(bd_click_cb cb) {
+    bd_on_main(^{
+        if (gOutsideClickMonitor) [NSEvent removeMonitor:gOutsideClickMonitor];
+        gOutsideClickMonitor = [NSEvent
+            addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown |
+                                                  NSEventMaskOtherMouseDown
+                                          handler:^(NSEvent *event) {
+                                            cb();
+                                          }];
+    });
+}
+
+void bd_outside_click_monitor_stop(void) {
+    bd_on_main(^{
+        if (gOutsideClickMonitor) {
+            [NSEvent removeMonitor:gOutsideClickMonitor];
+            gOutsideClickMonitor = nil;
+        }
+    });
 }

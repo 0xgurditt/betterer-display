@@ -103,3 +103,17 @@ void bd_pip_open(uint32_t display);
 
 /// Display under the mouse cursor.
 uint32_t bd_display_under_cursor(void);
+
+// ---------------------------------------------------------------------------
+// Window chrome
+// ---------------------------------------------------------------------------
+
+/// Puts a Liquid Glass background (NSGlassEffectView, falling back to
+/// NSVisualEffectView) behind a GPUI window's content and rounds its corners.
+/// `ns_view` is the GPUI NSView. corner_radius 0 keeps the window's own shape.
+void bd_window_apply_glass(void *ns_view, double corner_radius);
+
+/// Calls `cb` for every mouse click in other applications until stopped.
+typedef void (*bd_click_cb)(void);
+void bd_outside_click_monitor_start(bd_click_cb cb);
+void bd_outside_click_monitor_stop(void);

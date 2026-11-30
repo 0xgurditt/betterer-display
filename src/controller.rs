@@ -163,7 +163,7 @@ impl Controller {
             Event::DdcRead { display, code, result } => self.on_ddc_read(display, code, result, cx),
             Event::Key { key, display, fine } => self.on_media_key(key, display, fine, cx),
             Event::Hotkey(id) => self.on_hotkey(id, cx),
-            Event::StatusClicked { .. } => {}
+            Event::StatusClicked { .. } | Event::OutsideClick => {}
         }
     }
 
