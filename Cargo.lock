@@ -466,6 +466,7 @@ dependencies = [
  "async-channel",
  "cc",
  "gpui-component",
+ "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
  "serde",

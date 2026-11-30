@@ -22,18 +22,21 @@ fn even(v: f64) -> u32 {
 }
 
 /// Mode list (in pixels) for a virtual screen whose largest "looks like"
-/// size is `width × height`. With HiDPI, macOS derives a HiDPI variant
-/// (half the size in points) from every mode, so each size is doubled.
+/// size is `width × height`. macOS only offers a HiDPI variant of a size
+/// when both its 2× and 1× pixel modes exist, so HiDPI screens get both.
 pub fn mode_sizes(width: u32, height: u32, hidpi: bool) -> Vec<BdSize> {
-    let factor = if hidpi { 2.0 } else { 1.0 };
+    let factors: &[f64] = if hidpi { &[2.0, 1.0] } else { &[1.0] };
     let mut sizes: Vec<BdSize> = Vec::new();
     for scale in SCALES {
-        let size = BdSize {
-            width: even(width as f64 * scale * factor),
-            height: even(height as f64 * scale * factor),
-        };
-        if size.width >= 640 && !sizes.contains(&size) {
-            sizes.push(size);
+        let (base_w, base_h) = (even(width as f64 * scale), even(height as f64 * scale));
+        for factor in factors {
+            let size = BdSize {
+                width: (base_w as f64 * factor) as u32,
+                height: (base_h as f64 * factor) as u32,
+            };
+            if size.width >= 640 && !sizes.contains(&size) {
+                sizes.push(size);
+            }
         }
     }
     sizes
