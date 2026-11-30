@@ -57,7 +57,18 @@ BettererDisplay fixes that. It talks to your monitor directly over **DDC/CI** (t
 
 ## Installation
 
-There are no prebuilt releases yet, so you build it from source. It takes about two minutes.
+### Download
+
+1. Grab the latest **`BettererDisplay-x.y.z.dmg`** from [Releases](https://github.com/0xgurditt/betterer-display/releases/latest).
+2. Open it and drag **BettererDisplay** into **Applications**.
+3. The app isn't notarized by Apple, so macOS blocks the first launch. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Alternatively, run:
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/BettererDisplay.app
+   ```
+
+### Build from source
+
+Building it yourself takes about two minutes.
 
 ```sh
 # 1. Install Rust (skip if you already have it)
@@ -217,6 +228,18 @@ scripts/bundle.sh               # build build/BettererDisplay.app (release)
 scripts/bundle.sh --install     # build, install to ~/Applications and launch
 swift scripts/make_icon.swift   # regenerate resources/AppIcon.icns
 ```
+
+### Releases
+
+Every push to `main` builds a DMG on GitHub Actions and publishes a GitHub release (`.github/workflows/release.yml`). The version bump comes from the last commit's [Conventional Commit](https://www.conventionalcommits.org) type:
+
+| Commit | Bump | Example |
+| --- | --- | --- |
+| `feat!:`, `fix(x)!:`, `major:`, or `BREAKING CHANGE` in the body | major | 1.4.2 → 2.0.0 |
+| `feat:`, `feature:`, `minor:` | minor | 1.4.2 → 1.5.0 |
+| anything else (`fix:`, `chore:`, `docs:`, …) | patch | 1.4.2 → 1.4.3 |
+
+Put `[skip ci]` in a commit message to push without releasing. Build the DMG locally with `scripts/make_dmg.sh`.
 
 **Keep permissions across rebuilds:** create a self-signed code-signing certificate in **Keychain Access → Certificate Assistant → Create a Certificate** (type: *Code Signing*), then build with:
 

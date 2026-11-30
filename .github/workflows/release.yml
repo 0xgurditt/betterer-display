@@ -1,0 +1,92 @@
+# Builds a DMG and publishes a GitHub release for every push to main.
+#
+# The version bump comes from the last commit's Conventional Commit type:
+#   major: `feat!:` / `fix(scope)!:` / `major:` / "BREAKING CHANGE" in the body
+#   minor: `feat:` / `feature:` / `minor:`
+#   patch: everything else (`fix:`, `chore:`, `docs:`, `refactor:`, ...)
+# The first release uses the version in Cargo.toml. Add [skip ci] to a
+# commit message to push without releasing.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next version
+        id: version
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MESSAGE:-}" ]; then MESSAGE=$(git log -1 --pretty=%B); fi
+          subject=$(printf '%s\n' "$MESSAGE" | head -n1)
+
+          latest=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+          if [ -z "$latest" ]; then
+            next=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+            bump="initial"
+          else
+            IFS=. read -r major minor patch <<< "${latest#v}"
+            if printf '%s' "$subject" | grep -Eq '^[A-Za-z]+(\([^)]*\))?!:' \
+               || printf '%s' "$subject" | grep -Eiq '^major(\([^)]*\))?:' \
+               || printf '%s\n' "$MESSAGE" | grep -q 'BREAKING CHANGE'; then
+              bump=major; major=$((major + 1)); minor=0; patch=0
+            elif printf '%s' "$subject" | grep -Eiq '^(feat|feature|minor)(\([^)]*\))?:'; then
+              bump=minor; minor=$((minor + 1)); patch=0
+            else
+              bump=patch; patch=$((patch + 1))
+            fi
+            next="$major.$minor.$patch"
+          fi
+
+          echo "Last commit: $subject"
+          echo "Latest tag: ${latest:-none} -> v$next ($bump)"
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+          echo "tag=v$next" >> "$GITHUB_OUTPUT"
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+
+      - name: Set version in Cargo.toml
+        run: perl -0pi -e 's/^version = ".*?"/version = "${{ steps.version.outputs.version }}"/m' Cargo.toml && grep -m1 '^version' Cargo.toml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build DMG
+        run: scripts/make_dmg.sh
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: BettererDisplay ${{ steps.version.outputs.tag }}
+          files: build/BettererDisplay-${{ steps.version.outputs.version }}.dmg
+          generate_release_notes: true
+          body: |
+            ## Install
+
+            1. Download **BettererDisplay-${{ steps.version.outputs.version }}.dmg** below and open it.
+            2. Drag **BettererDisplay** into **Applications**.
+            3. The app isn't notarized by Apple, so the first launch is blocked. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Alternatively, run:
+               ```sh
+               xattr -dr com.apple.quarantine /Applications/BettererDisplay.app
+               ```
+
+            Requires an Apple Silicon Mac on macOS 14 or later.
