@@ -20,7 +20,7 @@ fi
 
 # Ad-hoc signature by default; set SIGN_IDENTITY to a certificate name to keep
 # macOS privacy permissions across rebuilds.
-codesign --force --deep --options runtime --sign "${SIGN_IDENTITY:--}" "$APP"
+codesign --force --deep --sign "${SIGN_IDENTITY:--}" "$APP"
 echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then

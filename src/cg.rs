@@ -86,6 +86,7 @@ unsafe extern "C" {
     static kCFTypeDictionaryValueCallBacks: c_void;
 }
 
+const CONFIGURE_FOR_SESSION: u32 = 1;
 const CONFIGURE_PERMANENTLY: u32 = 2;
 const MODE_NATIVE_FLAG: u32 = 0x0200_0000;
 const MODE_DEFAULT_FLAG: u32 = 0x0000_0004;
@@ -266,6 +267,10 @@ pub fn all_modes(id: DisplayId) -> Vec<Mode> {
 }
 
 fn configure(f: impl FnOnce(ConfigRef) -> i32) -> Result<()> {
+    configure_with(CONFIGURE_PERMANENTLY, f)
+}
+
+fn configure_with(option: u32, f: impl FnOnce(ConfigRef) -> i32) -> Result<()> {
     unsafe {
         let mut config: ConfigRef = std::ptr::null_mut();
         let err = CGBeginDisplayConfiguration(&mut config);
@@ -277,7 +282,7 @@ fn configure(f: impl FnOnce(ConfigRef) -> i32) -> Result<()> {
             CGCancelDisplayConfiguration(config);
             bail!("display configuration failed ({err})");
         }
-        let err = CGCompleteDisplayConfiguration(config, CONFIGURE_PERMANENTLY);
+        let err = CGCompleteDisplayConfiguration(config, option);
         if err != 0 {
             bail!("CGCompleteDisplayConfiguration failed ({err})");
         }
@@ -297,7 +302,8 @@ pub fn set_mirror(id: DisplayId, master: Option<DisplayId>) -> Result<()> {
 /// Mirrors `id` onto `master` and moves `master` to `id`'s old position.
 pub fn mirror_into(id: DisplayId, master: DisplayId) -> Result<()> {
     let origin = facts(id).bounds.origin;
-    configure(|c| unsafe {
+    // Session only: if the helper disappears, a logout restores everything.
+    configure_with(CONFIGURE_FOR_SESSION, |c| unsafe {
         let err = CGConfigureDisplayOrigin(c, master, origin.x as i32, origin.y as i32);
         if err != 0 {
             return err;
