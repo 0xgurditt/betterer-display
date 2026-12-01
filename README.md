@@ -20,6 +20,35 @@ BettererDisplay lives in your menu bar and lets you control your monitors the wa
 - **Input switching**, monitor sleep, and disconnecting a display without unplugging it.
 - **Presets** with keyboard shortcuts, and a **command-line interface**.
 
-Download the latest DMG from [Releases](https://github.com/0xgurditt/betterer-display/releases/latest). The app isn't notarized, so on first launch open **System Settings → Privacy & Security** and click **Open Anyway**.
+## Installation
+
+Requires an Apple Silicon Mac (M1 or later) on macOS 14 Sonoma or later.
+
+### Download
+
+1. Grab the latest **`BettererDisplay-x.y.z.dmg`** from [Releases](https://github.com/0xgurditt/betterer-display/releases/latest).
+2. Open it and drag **BettererDisplay** into **Applications**.
+3. The app isn't notarized by Apple, so macOS blocks the first launch. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Alternatively, run:
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/BettererDisplay.app
+   ```
+
+### Build from source
+
+```sh
+# 1. Install Rust (skip if you already have it)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+
+# 2. Clone and install
+git clone https://github.com/0xgurditt/betterer-display.git
+cd betterer-display
+scripts/bundle.sh --install
+```
+
+This builds `BettererDisplay.app`, copies it to `~/Applications` and launches it. Look for the ☀︎ icon in your menu bar.
+
+You don't need Xcode; the Xcode Command Line Tools are enough (`xcode-select --install`).
+
+> **Coming from BetterDisplay or MonitorControl?** Quit them first. Two apps sending DDC commands to the same monitor will fight each other.
 
 BettererDisplay is an independent project, inspired by [BetterDisplay](https://github.com/waydabber/BetterDisplay), [MonitorControl](https://github.com/MonitorControl/MonitorControl) and [Lunar](https://lunar.fyi), and isn't affiliated with any of them.
