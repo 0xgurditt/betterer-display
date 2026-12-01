@@ -20,4 +20,6 @@ BettererDisplay lives in your menu bar and lets you control your monitors the wa
 - **Input switching**, monitor sleep, and disconnecting a display without unplugging it.
 - **Presets** with keyboard shortcuts, and a **command-line interface**.
 
-Download the latest DMG from [Releases](https://github.com/0xgurditt/betterer-display/releases/latest).
+Download the latest DMG from [Releases](https://github.com/0xgurditt/betterer-display/releases/latest). The app isn't notarized, so on first launch open **System Settings → Privacy & Security** and click **Open Anyway**.
+
+BettererDisplay is an independent project, inspired by [BetterDisplay](https://github.com/waydabber/BetterDisplay), [MonitorControl](https://github.com/MonitorControl/MonitorControl) and [Lunar](https://lunar.fyi), and isn't affiliated with any of them.
