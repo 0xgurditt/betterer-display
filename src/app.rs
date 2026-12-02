@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Action, ActivationPolicy, AnyWindowHandle, App, AppContext, AsyncApp, Bounds, DisplayId, Entity, Global,
-    TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
+    KeyBinding, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
 };
 use gpui_component::{Root, Theme};
 
@@ -25,6 +25,12 @@ pub type Command = Box<dyn Fn(&mut App)>;
 pub struct RunCommand {
     pub index: usize,
 }
+
+/// Quits the app. Bound to ⌘Q: an accessory (menu bar) app has no main menu,
+/// so macOS doesn't provide the shortcut for us.
+#[derive(Clone, PartialEq, Debug, Default, Action)]
+#[action(namespace = bettererdisplay, no_json)]
+pub struct Quit;
 
 pub struct Shell {
     pub controller: Entity<Controller>,
@@ -60,6 +66,11 @@ pub fn run() {
             // Keep the table so a reopened menu can't index stale commands.
             cx.global_mut::<Shell>().commands = commands;
         });
+
+        // Global binding: fires whenever one of our windows (panel or
+        // settings) is key, i.e. while the app is active.
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.on_action(|_: &Quit, cx: &mut App| quit(cx));
 
         let quit_controller = controller.clone();
         cx.on_app_quit(move |cx| {

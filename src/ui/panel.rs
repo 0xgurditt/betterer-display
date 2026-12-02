@@ -880,6 +880,19 @@ impl Render for Panel {
         }
         content = content.child(list);
 
+        // Footer: explicit quit, like other menu bar apps.
+        content = content.child(
+            div().h_flex().items_center().pt_1().border_t_1().border_color(p.card_border).child(
+                Self::list_row("quit-row".into(), p)
+                    .flex_1()
+                    .cursor_pointer()
+                    .on_click(|_, _, cx| app::quit(cx))
+                    .child(Icon::new(IconName::Power).small().text_color(p.muted))
+                    .child(div().flex_1().text_sm().child("Quit BettererDisplay"))
+                    .child(div().text_xs().text_color(p.muted).child("⌘Q")),
+            ),
+        );
+
         // Measure the natural content height and size the window to fit.
         let max_height = self.max_height;
         content = content.child(
