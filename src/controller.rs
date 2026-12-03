@@ -52,6 +52,8 @@ pub struct DisplayState {
     pub ddc_handle: Option<u64>,
     pub rotation: Option<i32>,
     pub hdr: Option<bool>,
+    /// File path of the current ColorSync profile.
+    pub color_profile: Option<String>,
     pub edid: Option<Edid>,
     /// Virtual display this physical display mirrors to get HiDPI modes.
     pub hidpi_helper: Option<u32>,
@@ -293,6 +295,7 @@ impl Controller {
                     ddc_handle: None,
                     rotation: None,
                     hdr: None,
+                    color_profile: None,
                     edid: None,
                     hidpi_helper: None,
                     virtual_config: None,
@@ -309,6 +312,7 @@ impl Controller {
             if kind != Kind::Virtual {
                 state.rotation = ffi::rotation(id);
                 state.hdr = ffi::hdr(id);
+                state.color_profile = ffi::display_profile(id);
             }
 
             // Brightness source.
@@ -640,6 +644,16 @@ impl Controller {
 
     pub fn set_hdr(&mut self, id: u32, enabled: bool, cx: &mut Context<Self>) {
         ffi::set_hdr(id, enabled);
+        self.schedule_refresh(cx);
+    }
+
+    pub fn set_color_profile(&mut self, id: u32, path: &str, cx: &mut Context<Self>) {
+        if ffi::set_display_profile(id, path) {
+            if let Some(d) = self.displays.iter_mut().find(|d| d.id == id) {
+                d.color_profile = Some(path.to_string());
+            }
+            cx.notify();
+        }
         self.schedule_refresh(cx);
     }
 

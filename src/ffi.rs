@@ -20,6 +20,13 @@ pub struct BdSize {
     pub height: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ColorProfileInfo {
+    pub name: [c_char; 128],
+    pub path: [c_char; 1024],
+}
+
 pub type StatusCallback = extern "C" fn(display: u32, x: f64, y: f64, w: f64, h: f64);
 pub type KeyCallback = extern "C" fn(key: i32, is_repeat: bool, flags: u64, display: u32) -> bool;
 pub type HotkeyCallback = extern "C" fn(id: i32);
@@ -44,6 +51,10 @@ unsafe extern "C" {
     fn bd_get_hdr(display: u32) -> bool;
     fn bd_set_hdr(display: u32, enabled: bool) -> bool;
     fn bd_display_name(display: u32, buf: *mut c_char, max: i32) -> bool;
+    fn bd_color_profiles(out: *mut ColorProfileInfo, max: i32) -> i32;
+    fn bd_display_profile(display: u32, path: *mut c_char, max: i32) -> bool;
+    fn bd_profile_name(path: *const c_char, buf: *mut c_char, max: i32) -> bool;
+    fn bd_set_display_profile(display: u32, path: *const c_char) -> bool;
 
     fn bd_vd_create(
         name: *const c_char,
@@ -170,6 +181,40 @@ pub fn hdr(display: u32) -> Option<bool> {
 
 pub fn set_hdr(display: u32, enabled: bool) -> bool {
     unsafe { bd_set_hdr(display, enabled) }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorProfile {
+    pub name: String,
+    pub path: String,
+}
+
+/// Installed display color profiles, sorted by name.
+pub fn color_profiles() -> Vec<ColorProfile> {
+    let mut raw = vec![ColorProfileInfo { name: [0; 128], path: [0; 1024] }; 128];
+    let count = unsafe { bd_color_profiles(raw.as_mut_ptr(), raw.len() as i32) }.max(0) as usize;
+    raw[..count]
+        .iter()
+        .map(|p| ColorProfile { name: c_string(&p.name), path: c_string(&p.path) })
+        .collect()
+}
+
+/// File path of the display's current color profile.
+pub fn display_profile(display: u32) -> Option<String> {
+    let mut buf = [0 as c_char; 1024];
+    unsafe { bd_display_profile(display, buf.as_mut_ptr(), buf.len() as i32) }.then(|| c_string(&buf))
+}
+
+/// Description stored inside the profile file.
+pub fn profile_name(path: &str) -> Option<String> {
+    let path = CString::new(path).ok()?;
+    let mut buf = [0 as c_char; 256];
+    unsafe { bd_profile_name(path.as_ptr(), buf.as_mut_ptr(), buf.len() as i32) }.then(|| c_string(&buf))
+}
+
+pub fn set_display_profile(display: u32, path: &str) -> bool {
+    let Ok(path) = CString::new(path) else { return false };
+    unsafe { bd_set_display_profile(display, path.as_ptr()) }
 }
 
 pub fn display_name(display: u32) -> Option<String> {
