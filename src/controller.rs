@@ -201,8 +201,7 @@ impl Controller {
 
         let wants_keys = self.settings.media_keys || self.settings.volume_keys;
         if wants_keys && !self.keys_active {
-            self.accessibility = ffi::accessibility_trusted(false);
-            if self.accessibility {
+            if ffi::accessibility_trusted(false) {
                 self.apply_input_settings();
                 changed = true;
             }
@@ -924,10 +923,13 @@ impl Controller {
     fn apply_input_settings(&mut self) {
         let wants_keys = self.settings.media_keys || self.settings.volume_keys;
         if wants_keys {
-            self.accessibility = ffi::accessibility_trusted(false);
-            if self.accessibility && !self.keys_active {
+            // `AXIsProcessTrusted` can report false for a while after access is
+            // granted (or after a re-sign), so also try the event tap itself: it
+            // only succeeds when the process really has Accessibility access.
+            if !self.keys_active {
                 self.keys_active = ffi::start_media_keys(events::key_callback);
             }
+            self.accessibility = self.keys_active || ffi::accessibility_trusted(false);
         } else if self.keys_active {
             ffi::stop_media_keys();
             self.keys_active = false;
@@ -946,7 +948,8 @@ impl Controller {
     }
 
     pub fn request_accessibility(&mut self, cx: &mut Context<Self>) {
-        self.accessibility = ffi::accessibility_trusted(true);
+        // Shows the system prompt if access hasn't been granted yet.
+        ffi::accessibility_trusted(true);
         self.apply_input_settings();
         cx.notify();
     }
