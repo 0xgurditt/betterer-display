@@ -720,8 +720,7 @@ impl Render for Panel {
                     .icon(IconName::Settings)
                     .tooltip("Settings")
                     .on_click(|_, _, cx| app::open_settings(cx)),
-            )
-            .child(Button::new("quit").ghost().small().icon(IconName::Power).tooltip("Quit").on_click(|_, _, cx| app::quit(cx)));
+            );
 
         let mut content = div().v_flex().w(px(PANEL_WIDTH)).gap_2p5().p_3().relative().child(header);
 
