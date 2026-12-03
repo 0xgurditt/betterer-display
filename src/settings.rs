@@ -60,6 +60,10 @@ pub struct Settings {
     pub sync_builtin: bool,
     /// ⌃⌥⌘ ↑/↓ brightness and ⌃⌥⌘1–9 preset hotkeys.
     pub hotkeys: bool,
+    /// Show the Virtual Screens section in the panel.
+    pub show_virtual_screens: bool,
+    /// Show the Presets section in the panel.
+    pub show_presets: bool,
     pub virtual_screens: Vec<VirtualConfig>,
     pub next_virtual_id: u32,
     pub presets: Vec<Preset>,
@@ -78,6 +82,8 @@ impl Default for Settings {
             keys_all_displays: false,
             sync_builtin: false,
             hotkeys: true,
+            show_virtual_screens: false,
+            show_presets: false,
             virtual_screens: Vec::new(),
             next_virtual_id: 1,
             presets: Vec::new(),

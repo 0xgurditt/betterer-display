@@ -57,6 +57,24 @@ bool bd_set_hdr(uint32_t display, bool enabled);
 bool bd_display_name(uint32_t display, char *buf, int max);
 
 // ---------------------------------------------------------------------------
+// Color profiles (ColorSync)
+// ---------------------------------------------------------------------------
+
+typedef struct {
+    char name[128];
+    char path[1024];
+} BDColorProfile;
+
+/// Installed display-class ICC profiles, sorted by name. Returns the count written.
+int bd_color_profiles(BDColorProfile *out, int max);
+/// Writes the file path of the display's current profile; false when unknown.
+bool bd_display_profile(uint32_t display, char *path, int max);
+/// Writes the profile's description (its display name); false when unreadable.
+bool bd_profile_name(const char *path, char *buf, int max);
+/// Makes the profile at `path` the display's profile for the current user.
+bool bd_set_display_profile(uint32_t display, const char *path);
+
+// ---------------------------------------------------------------------------
 // Virtual displays (CGVirtualDisplay)
 // ---------------------------------------------------------------------------
 
