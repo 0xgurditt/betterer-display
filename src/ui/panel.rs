@@ -1,13 +1,15 @@
 //! The menu bar panel.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    App, Context, DispatchPhase, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    Animation, AnimationExt, App, Context, DispatchPhase, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, ScrollWheelEvent,
     SharedString, StatefulInteractiveElement, Styled, Subscription, Window, canvas, div, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder, px, relative, rgb, size,
+    linear_gradient, prelude::FluentBuilder, px, radians, relative, rgb, size,
 };
 use gpui_component::{
     ActiveTheme, Icon, Sizable, StyledExt,
@@ -39,6 +41,10 @@ pub struct Panel {
     focus: FocusHandle,
     /// Slider currently being dragged.
     dragging: Rc<Cell<Option<(u32, Control)>>>,
+    /// Displays whose card shows the full list of options.
+    expanded: HashSet<u32>,
+    /// Installed color profiles, loaded the first time a card is expanded.
+    profiles: RefCell<Option<Rc<Vec<ffi::ColorProfile>>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -117,18 +123,6 @@ impl MenuBuilder {
         menu.menu(label, action)
     }
 
-    fn icon_item(
-        &mut self,
-        menu: NativeMenu,
-        label: impl Into<SharedString>,
-        icon: IconName,
-        enabled: bool,
-        f: impl Fn(&mut App) + 'static,
-    ) -> NativeMenu {
-        let action = self.action(f);
-        menu.menu_with_icon_disabled(label, icon, !enabled, action)
-    }
-
     fn check(
         &mut self,
         menu: NativeMenu,
@@ -184,7 +178,15 @@ impl Panel {
                 }
             }),
         ];
-        Self { controller, max_height, focus, dragging: Rc::new(Cell::new(None)), _subscriptions: subscriptions }
+        Self {
+            controller,
+            max_height,
+            focus,
+            dragging: Rc::new(Cell::new(None)),
+            expanded: HashSet::new(),
+            profiles: RefCell::new(None),
+            _subscriptions: subscriptions,
+        }
     }
 
     fn control_value(d: &DisplayState, control: Control) -> Option<f32> {
@@ -197,95 +199,86 @@ impl Panel {
 
     // ----- Menus ------------------------------------------------------------
 
-    fn display_menu(&self, d: &DisplayState, all: &[DisplayState], window: &mut Window, cx: &mut App) {
+    fn color_profiles(&self) -> Rc<Vec<ffi::ColorProfile>> {
+        self.profiles.borrow_mut().get_or_insert_with(|| Rc::new(ffi::color_profiles())).clone()
+    }
+
+    fn profile_name(&self, path: &str) -> String {
+        self.color_profiles()
+            .iter()
+            .find(|p| p.path == path)
+            .map(|p| p.name.clone())
+            .or_else(|| ffi::profile_name(path))
+            .unwrap_or_else(|| {
+                std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+            })
+    }
+
+    fn profile_menu(&self, d: &DisplayState, window: &mut Window, cx: &mut App) {
+        let id = d.id;
+        let mut b = MenuBuilder::new();
+        let mut menu = NativeMenu::new();
+        let profiles = self.color_profiles();
+        // The display's own (factory) profile is often not in the installed list.
+        if let Some(current) = d.color_profile.clone().filter(|c| !profiles.iter().any(|p| p.path == *c)) {
+            menu = b.check(menu, self.profile_name(&current), true, |_| {});
+            menu = menu.separator();
+        }
+        for profile in profiles.iter() {
+            let path = profile.path.clone();
+            menu = b.check(
+                menu,
+                profile.name.clone(),
+                d.color_profile.as_deref() == Some(path.as_str()),
+                with_controller(&self.controller, move |c, cx| c.set_color_profile(id, &path, cx)),
+            );
+        }
+        b.show(menu, window, cx);
+    }
+
+    fn rotation_menu(&self, d: &DisplayState, window: &mut Window, cx: &mut App) {
+        let id = d.id;
+        let mut b = MenuBuilder::new();
+        let mut menu = NativeMenu::new();
+        for (degrees, label) in [(0, "Standard"), (90, "90°"), (180, "180°"), (270, "270°")] {
+            menu = b.check(
+                menu,
+                label,
+                d.rotation == Some(degrees),
+                with_controller(&self.controller, move |c, cx| c.set_rotation(id, degrees, cx)),
+            );
+        }
+        b.show(menu, window, cx);
+    }
+
+    fn mirror_menu(&self, d: &DisplayState, all: &[DisplayState], window: &mut Window, cx: &mut App) {
         let controller = &self.controller;
         let id = d.id;
         let mut b = MenuBuilder::new();
         let mut menu = NativeMenu::new();
-
-        menu = b.icon_item(
-            menu,
-            "Set as Main Display",
-            IconName::Star,
-            !d.facts.main,
-            with_controller(controller, move |c, cx| c.set_main(id, cx)),
-        );
-
-        if d.kind != Kind::Virtual || d.virtual_config.is_some() {
-            let mut mirror = NativeMenu::new();
-            for other in all.iter().filter(|o| o.id != id) {
-                let master = other.id;
-                mirror = b.check(
-                    mirror,
-                    format!("Mirror {}", other.name),
-                    d.facts.mirror_of == Some(master) && d.hidpi_helper.is_none(),
-                    with_controller(controller, move |c, cx| c.set_mirror(id, Some(master), cx)),
-                );
-            }
-            mirror = mirror.separator();
-            mirror = b.item_enabled(
-                mirror,
-                "Stop Mirroring",
-                d.facts.mirror_of.is_some() && d.hidpi_helper.is_none(),
-                with_controller(controller, move |c, cx| c.set_mirror(id, None, cx)),
+        for other in all.iter().filter(|o| o.id != id) {
+            let master = other.id;
+            menu = b.check(
+                menu,
+                format!("Mirror {}", other.name),
+                d.facts.mirror_of == Some(master) && d.hidpi_helper.is_none(),
+                with_controller(controller, move |c, cx| c.set_mirror(id, Some(master), cx)),
             );
-            menu = menu.submenu("Mirroring", mirror);
         }
-
-        if let Some(rotation) = d.rotation {
-            let mut rotate = NativeMenu::new();
-            for (degrees, label) in [(0, "Standard"), (90, "90°"), (180, "180°"), (270, "270°")] {
-                rotate = b.check(
-                    rotate,
-                    label,
-                    rotation == degrees,
-                    with_controller(controller, move |c, cx| c.set_rotation(id, degrees, cx)),
-                );
-            }
-            menu = menu.submenu("Rotation", rotate);
-        }
-
-        if let Some(hdr) = d.hdr {
-            menu = b.check(menu, "High Dynamic Range", hdr, with_controller(controller, move |c, cx| c.set_hdr(id, !hdr, cx)));
-        }
-
-        if d.kind == Kind::External {
-            let enabled = self.controller.read(cx).hidpi_enabled(id);
-            menu = b.check(menu, "HiDPI Scaling", enabled, with_controller(controller, move |c, cx| c.set_hidpi(id, !enabled, cx)));
-        }
-
         menu = menu.separator();
-        menu = b.icon_item(
+        menu = b.item_enabled(
             menu,
-            "Picture in Picture",
-            IconName::PictureInPicture2,
-            true,
-            with_controller(controller, move |c, _| c.open_pip(id)),
+            "Stop Mirroring",
+            d.facts.mirror_of.is_some() && d.hidpi_helper.is_none(),
+            with_controller(controller, move |c, cx| c.set_mirror(id, None, cx)),
         );
-        if d.has_ddc() {
-            menu = b.icon_item(
-                menu,
-                "Put Monitor to Sleep",
-                IconName::Moon,
-                true,
-                with_controller(controller, move |c, _| c.sleep_monitor(id)),
-            );
-        }
-        if let Some(config) = d.virtual_config {
-            menu = b.item(menu, "Remove Virtual Screen", with_controller(controller, move |c, cx| c.remove_virtual(config, cx)));
-        } else {
-            let can = self.controller.read(cx).can_disconnect(id);
-            menu = b.icon_item(
-                menu,
-                "Disconnect Display",
-                IconName::Unplug,
-                can,
-                with_controller(controller, move |c, cx| c.disconnect(id, cx)),
-            );
-        }
+        b.show(menu, window, cx);
+    }
 
+    fn info_menu(&self, d: &DisplayState, window: &mut Window, cx: &mut App) {
+        let mut b = MenuBuilder::new();
         let mut info = NativeMenu::new();
-        info = b.disabled(info, format!("Display ID {id}"));
+        info = b.disabled(info, format!("Display ID {}", d.id));
         if let Some(e) = &d.edid {
             if let Some(name) = &e.name {
                 info = b.disabled(info, format!("Model: {name}"));
@@ -308,9 +301,7 @@ impl Panel {
             BrightnessSource::None => "Brightness: not adjustable",
         };
         info = b.disabled(info, source);
-        menu = menu.separator().submenu("Info", info);
-
-        b.show(menu, window, cx);
+        b.show(info, window, cx);
     }
 
     fn resolution_menu(&self, d: &DisplayState, window: &mut Window, cx: &mut App) {
@@ -540,10 +531,189 @@ impl Panel {
             .rounded_md()
             .cursor_pointer()
             .hover(move |s| s.bg(p.hover))
+            .child(div().flex_none().text_xs().text_color(p.muted).child(label))
+            .child(div().flex_1().min_w(px(12.0)))
+            .child(div().min_w_0().text_xs().font_medium().text_color(p.fg).truncate().child(value.into()))
+            .child(Icon::new(IconName::ChevronsUpDown).xsmall().text_color(p.muted))
+    }
+
+    /// A settings-style row with a switch on the right.
+    fn switch_row(
+        id: ElementId,
+        label: &'static str,
+        on: bool,
+        p: Palette,
+        f: impl Fn(bool, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let switch_id = ElementId::Name(SharedString::from(format!("{id}-switch")));
+        div()
+            .id(id)
+            .h_flex()
+            .items_center()
+            .gap_1()
+            .h(px(28.0))
+            .px_2()
+            .rounded_md()
             .child(div().text_xs().text_color(p.muted).child(label))
             .child(div().flex_1())
-            .child(div().text_xs().font_medium().text_color(p.fg).child(value.into()))
-            .child(Icon::new(IconName::ChevronsUpDown).xsmall().text_color(p.muted))
+            .child(Switch::new(switch_id).small().checked(on).on_click(move |on, _, cx| f(*on, cx)))
+    }
+
+    /// A compact action button shown in the expanded part of a display card.
+    fn action_chip(id: ElementId, icon: IconName, label: &'static str, p: Palette) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .h_flex()
+            .items_center()
+            .gap_1p5()
+            .h(px(26.0))
+            .px_2p5()
+            .rounded_full()
+            .bg(p.track)
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.hover))
+            .child(Icon::new(icon).xsmall().text_color(p.fg.opacity(0.8)))
+            .child(div().text_xs().font_medium().child(label))
+    }
+
+    /// The arrow at the bottom of a display card that reveals more options.
+    fn expand_toggle(&self, id: u32, expanded: bool, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let (from, to) = if expanded { (0.0, std::f32::consts::PI) } else { (std::f32::consts::PI, 0.0) };
+        let chevron = Icon::new(IconName::ChevronDown).xsmall().text_color(p.fg.opacity(0.75)).with_animation(
+            eid(if expanded { "chevron-open" } else { "chevron-closed" }, id),
+            Animation::new(Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
+            move |icon, delta| icon.rotate(radians(from + (to - from) * delta)),
+        );
+        div()
+            .id(eid("expand", id))
+            .h_flex()
+            .justify_center()
+            .mt_neg_1()
+            .mb_neg_1()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.expanded.remove(&id) {
+                    this.expanded.insert(id);
+                }
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id(eid("expand-pill", id))
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(44.0))
+                    .h(px(18.0))
+                    .rounded_full()
+                    .bg(p.track)
+                    .hover(move |s| s.bg(p.hover))
+                    .child(chevron),
+            )
+    }
+
+    /// Everything that used to live in the ⋯ menu, shown inline.
+    fn more_options(&self, d: &DisplayState, all: Rc<Vec<DisplayState>>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = d.id;
+        let controller = self.controller.clone();
+        let mut more = div().v_flex().gap_2().pt_1().border_t_1().border_color(p.card_border);
+
+        if let Some(v) = d.contrast {
+            more = more.child(self.capsule_slider(d, Control::Contrast, IconName::Contrast, v, p));
+        }
+
+        let mut rows = div().v_flex().mx_neg_2();
+        if d.kind != Kind::Virtual {
+            let value = d.color_profile.as_deref().map(|path| self.profile_name(path)).unwrap_or_else(|| "Default".into());
+            let profile_display = d.clone();
+            rows = rows.child(
+                Self::option_row(eid("profile", id), "Color profile", value, p)
+                    .on_click(cx.listener(move |this, _, window, cx| this.profile_menu(&profile_display, window, cx))),
+            );
+        }
+        if let Some(rotation) = d.rotation {
+            let label = if rotation == 0 { "Standard".to_string() } else { format!("{rotation}°") };
+            let rotation_display = d.clone();
+            rows = rows.child(
+                Self::option_row(eid("rotation", id), "Rotation", label, p)
+                    .on_click(cx.listener(move |this, _, window, cx| this.rotation_menu(&rotation_display, window, cx))),
+            );
+        }
+        if (d.kind != Kind::Virtual || d.virtual_config.is_some()) && all.len() > 1 {
+            let label = d
+                .facts
+                .mirror_of
+                .filter(|_| d.hidpi_helper.is_none())
+                .and_then(|master| all.iter().find(|o| o.id == master).map(|o| o.name.clone()))
+                .unwrap_or_else(|| "Off".into());
+            let mirror_display = d.clone();
+            let mirror_all = all.clone();
+            rows = rows.child(
+                Self::option_row(eid("mirror", id), "Mirroring", label, p).on_click(
+                    cx.listener(move |this, _, window, cx| this.mirror_menu(&mirror_display, &mirror_all, window, cx)),
+                ),
+            );
+        }
+        if let Some(hdr) = d.hdr {
+            let c = controller.clone();
+            rows = rows.child(Self::switch_row(eid("hdr", id), "High Dynamic Range", hdr, p, move |on, cx| {
+                c.update(cx, |c, cx| c.set_hdr(id, on, cx))
+            }));
+        }
+        if d.kind == Kind::External {
+            let enabled = self.controller.read(cx).hidpi_enabled(id);
+            let c = controller.clone();
+            rows = rows.child(Self::switch_row(eid("hidpi", id), "HiDPI scaling", enabled, p, move |on, cx| {
+                c.update(cx, |c, cx| c.set_hidpi(id, on, cx))
+            }));
+        }
+        let info_display = d.clone();
+        rows = rows.child(
+            Self::option_row(eid("info", id), "Display info", "", p)
+                .on_click(cx.listener(move |this, _, window, cx| this.info_menu(&info_display, window, cx))),
+        );
+        more = more.child(rows);
+
+        let mut actions = div().h_flex().flex_wrap().gap_1p5();
+        if !d.facts.main {
+            let c = controller.clone();
+            actions = actions.child(
+                Self::action_chip(eid("main", id), IconName::Star, "Make main", p)
+                    .on_click(move |_, _, cx| c.update(cx, |c, cx| c.set_main(id, cx))),
+            );
+        }
+        {
+            let c = controller.clone();
+            actions = actions.child(
+                Self::action_chip(eid("pip", id), IconName::PictureInPicture2, "Picture in Picture", p)
+                    .on_click(move |_, _, cx| c.update(cx, |c, _| c.open_pip(id))),
+            );
+        }
+        if d.has_ddc() {
+            let c = controller.clone();
+            actions = actions.child(
+                Self::action_chip(eid("sleep", id), IconName::Moon, "Sleep", p)
+                    .on_click(move |_, _, cx| c.update(cx, |c, _| c.sleep_monitor(id))),
+            );
+        }
+        if let Some(config) = d.virtual_config {
+            let c = controller.clone();
+            actions = actions.child(
+                Self::action_chip(eid("remove", id), IconName::Trash, "Remove", p)
+                    .on_click(move |_, _, cx| c.update(cx, |c, cx| c.remove_virtual(config, cx))),
+            );
+        } else if self.controller.read(cx).can_disconnect(id) {
+            let c = controller.clone();
+            actions = actions.child(
+                Self::action_chip(eid("disconnect", id), IconName::Unplug, "Disconnect", p)
+                    .on_click(move |_, _, cx| c.update(cx, |c, cx| c.disconnect(id, cx))),
+            );
+        }
+        more.child(actions).with_animation(
+            eid("more-in", id),
+            Animation::new(Duration::from_millis(180)).with_easing(gpui::ease_out_quint()),
+            |el, delta| el.opacity(delta),
+        )
     }
 
     fn display_card(&self, d: &DisplayState, all: Rc<Vec<DisplayState>>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -553,6 +723,7 @@ impl Panel {
             Kind::Virtual => IconName::Layers,
         };
         let id = d.id;
+        let expanded = self.expanded.contains(&id);
         let mirror_note = d.facts.mirror_of.filter(|_| d.hidpi_helper.is_none()).map(|master| {
             let name = all
                 .iter()
@@ -562,8 +733,6 @@ impl Panel {
             format!("Mirroring {name}")
         });
 
-        let menu_display = d.clone();
-        let menu_all = all.clone();
         let header = div()
             .h_flex()
             .gap_2p5()
@@ -588,22 +757,11 @@ impl Panel {
                         .bg(p.track)
                         .child("HiDPI"),
                 )
-            })
-            .child(
-                Button::new(eid("menu", id))
-                    .ghost()
-                    .small()
-                    .icon(IconName::Ellipsis)
-                    .tooltip("Display options")
-                    .on_click(cx.listener(move |this, _, window, cx| this.display_menu(&menu_display, &menu_all, window, cx))),
-            );
+            });
 
         let mut sliders = div().v_flex().gap_2();
         if let Some(v) = Self::control_value(d, Control::Brightness) {
             sliders = sliders.child(self.capsule_slider(d, Control::Brightness, IconName::Sun, v, p));
-        }
-        if let Some(v) = d.contrast {
-            sliders = sliders.child(self.capsule_slider(d, Control::Contrast, IconName::Contrast, v, p));
         }
         if let Some(v) = d.volume {
             let icon = if d.muted == Some(true) || v <= 0.001 { IconName::VolumeX } else { IconName::Volume2 };
@@ -648,6 +806,32 @@ impl Panel {
             .child(header)
             .child(sliders)
             .child(rows)
+            .when(expanded, |el| el.child(self.more_options(d, all.clone(), p, cx)))
+            .child(self.expand_toggle(id, expanded, p, cx))
+    }
+
+    /// A footer row that turns an optional panel section on or off.
+    fn section_toggle(
+        id: &'static str,
+        icon: IconName,
+        label: &'static str,
+        on: bool,
+        p: Palette,
+        f: impl Fn(bool, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let f = Rc::new(f);
+        let row_f = f.clone();
+        Self::list_row(id.into(), p)
+            .cursor_pointer()
+            .on_click(move |_, _, cx| row_f(!on, cx))
+            .child(Icon::new(icon).small().text_color(p.muted))
+            .child(div().flex_1().text_sm().child(label))
+            .child(
+                Switch::new(SharedString::from(format!("{id}-switch")))
+                    .small()
+                    .checked(on)
+                    .on_click(move |on, _, cx| f(*on, cx)),
+            )
     }
 
     fn section(title: &'static str, action: Option<Button>, p: Palette) -> impl IntoElement {
@@ -786,102 +970,131 @@ impl Render for Panel {
         }
 
         // Virtual screens.
-        let add = Button::new("add-virtual")
-            .ghost()
-            .xsmall()
-            .icon(IconName::Plus)
-            .tooltip("New virtual screen")
-            .on_click(cx.listener(|this, _, window, cx| this.add_virtual_menu(window, cx)));
-        content = content.child(Self::section("Virtual Screens", Some(add), p));
-        let mut list = Self::list_card(p);
-        if virtual_configs.is_empty() {
-            list = list.child(
-                div()
-                    .px_2()
-                    .py_1p5()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child("Headless screens for screen sharing, recording or HiDPI tricks. Add one with +."),
-            );
+        if settings.show_virtual_screens {
+            let add = Button::new("add-virtual")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Plus)
+                .tooltip("New virtual screen")
+                .on_click(cx.listener(|this, _, window, cx| this.add_virtual_menu(window, cx)));
+            content = content.child(Self::section("Virtual Screens", Some(add), p));
+            let mut list = Self::list_card(p);
+            if virtual_configs.is_empty() {
+                list = list.child(
+                    div()
+                        .px_2()
+                        .py_1p5()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("Headless screens for screen sharing, recording or HiDPI tricks. Add one with +."),
+                );
+            }
+            for (config, running) in virtual_configs {
+                let id = config.id;
+                let toggle = self.controller.clone();
+                let remove = self.controller.clone();
+                list = list.child(
+                    Self::list_row(eid("virtual", id), p)
+                        .child(badge(IconName::Layers, badge_colors(Kind::Virtual), 24.0))
+                        .child(
+                            div()
+                                .v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_sm().truncate().child(config.name.clone()))
+                                .child(div().text_xs().text_color(p.muted).child(if config.hidpi { "HiDPI" } else { "Standard" })),
+                        )
+                        .child(
+                            Button::new(eid("virtual-rm", id))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Trash)
+                                .tooltip("Remove")
+                                .on_click(move |_, _, cx| remove.update(cx, |c, cx| c.remove_virtual(id, cx))),
+                        )
+                        .child(
+                            Switch::new(eid("virtual-on", id))
+                                .checked(running)
+                                .on_click(move |on, _, cx| toggle.update(cx, |c, cx| c.set_virtual_enabled(id, *on, cx))),
+                        ),
+                );
+            }
+            content = content.child(list);
         }
-        for (config, running) in virtual_configs {
-            let id = config.id;
-            let toggle = self.controller.clone();
-            let remove = self.controller.clone();
-            list = list.child(
-                Self::list_row(eid("virtual", id), p)
-                    .child(badge(IconName::Layers, badge_colors(Kind::Virtual), 24.0))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_sm().truncate().child(config.name.clone()))
-                            .child(div().text_xs().text_color(p.muted).child(if config.hidpi { "HiDPI" } else { "Standard" })),
-                    )
-                    .child(
-                        Button::new(eid("virtual-rm", id))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Trash)
-                            .tooltip("Remove")
-                            .on_click(move |_, _, cx| remove.update(cx, |c, cx| c.remove_virtual(id, cx))),
-                    )
-                    .child(
-                        Switch::new(eid("virtual-on", id))
-                            .checked(running)
-                            .on_click(move |on, _, cx| toggle.update(cx, |c, cx| c.set_virtual_enabled(id, *on, cx))),
-                    ),
-            );
-        }
-        content = content.child(list);
 
         // Presets.
-        let save = self.controller.clone();
-        let save_button = Button::new("save-preset")
-            .ghost()
-            .xsmall()
-            .icon(IconName::Plus)
-            .tooltip("Save current setup as a preset")
-            .on_click(move |_, _, cx| save.update(cx, |c, cx| c.save_preset(cx)));
-        content = content.child(Self::section("Presets", Some(save_button), p));
-        let mut list = Self::list_card(p);
-        if settings.presets.is_empty() {
-            list = list.child(
-                div()
-                    .px_2()
-                    .py_1p5()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child("Save resolutions and brightness with +, then apply them with ⌃⌥⌘1–9."),
-            );
+        if settings.show_presets {
+            let save = self.controller.clone();
+            let save_button = Button::new("save-preset")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Plus)
+                .tooltip("Save current setup as a preset")
+                .on_click(move |_, _, cx| save.update(cx, |c, cx| c.save_preset(cx)));
+            content = content.child(Self::section("Presets", Some(save_button), p));
+            let mut list = Self::list_card(p);
+            if settings.presets.is_empty() {
+                list = list.child(
+                    div()
+                        .px_2()
+                        .py_1p5()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("Save resolutions and brightness with +, then apply them with ⌃⌥⌘1–9."),
+                );
+            }
+            for (index, preset) in settings.presets.iter().enumerate() {
+                let apply = self.controller.clone();
+                let delete = self.controller.clone();
+                let shortcut = if index < 9 { format!("⌃⌥⌘{}", index + 1) } else { String::new() };
+                list = list.child(
+                    Self::list_row(eid("preset", index as u32), p)
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| apply.update(cx, |c, cx| c.apply_preset(index, cx)))
+                        .child(badge(IconName::Bookmark, (0xF59E0B, 0xF97316), 24.0))
+                        .child(div().flex_1().min_w_0().text_sm().truncate().child(preset.name.clone()))
+                        .child(div().text_xs().text_color(p.muted).child(shortcut))
+                        .child(
+                            Button::new(eid("preset-rm", index as u32))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::X)
+                                .tooltip("Delete preset")
+                                .on_click(move |_, _, cx| delete.update(cx, |c, cx| c.delete_preset(index, cx))),
+                        ),
+                );
+            }
+            content = content.child(list);
         }
-        for (index, preset) in settings.presets.iter().enumerate() {
-            let apply = self.controller.clone();
-            let delete = self.controller.clone();
-            let shortcut = if index < 9 { format!("⌃⌥⌘{}", index + 1) } else { String::new() };
-            list = list.child(
-                Self::list_row(eid("preset", index as u32), p)
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| apply.update(cx, |c, cx| c.apply_preset(index, cx)))
-                    .child(badge(IconName::Bookmark, (0xF59E0B, 0xF97316), 24.0))
-                    .child(div().flex_1().min_w_0().text_sm().truncate().child(preset.name.clone()))
-                    .child(div().text_xs().text_color(p.muted).child(shortcut))
-                    .child(
-                        Button::new(eid("preset-rm", index as u32))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::X)
-                            .tooltip("Delete preset")
-                            .on_click(move |_, _, cx| delete.update(cx, |c, cx| c.delete_preset(index, cx))),
-                    ),
-            );
-        }
-        content = content.child(list);
 
-        // Footer: explicit quit, like other menu bar apps.
+        // Footer: optional sections, then an explicit quit like other menu bar apps.
+        let virtual_toggle = self.controller.clone();
+        let presets_toggle = self.controller.clone();
         content = content.child(
-            div().h_flex().items_center().pt_1().border_t_1().border_color(p.card_border).child(
+            div()
+                .v_flex()
+                .pt_1()
+                .border_t_1()
+                .border_color(p.card_border)
+                .child(Self::section_toggle(
+                    "show-virtual",
+                    IconName::Layers,
+                    "Enable virtual screens",
+                    settings.show_virtual_screens,
+                    p,
+                    move |on, cx| virtual_toggle.update(cx, |c, cx| c.update_settings(|s| s.show_virtual_screens = on, cx)),
+                ))
+                .child(Self::section_toggle(
+                    "show-presets",
+                    IconName::Bookmark,
+                    "Enable presets",
+                    settings.show_presets,
+                    p,
+                    move |on, cx| presets_toggle.update(cx, |c, cx| c.update_settings(|s| s.show_presets = on, cx)),
+                )),
+        );
+        content = content.child(
+            div().h_flex().items_center().child(
                 Self::list_row("quit-row".into(), p)
                     .flex_1()
                     .cursor_pointer()

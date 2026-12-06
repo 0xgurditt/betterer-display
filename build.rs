@@ -14,6 +14,7 @@ fn main() {
         "AppKit",
         "ApplicationServices",
         "Carbon",
+        "ColorSync",
         "CoreGraphics",
         "CoreMedia",
         "CoreVideo",

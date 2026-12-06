@@ -948,3 +948,82 @@ void bd_outside_click_monitor_stop(void) {
         }
     });
 }
+
+// MARK: - Color profiles ----------------------------------------------------------
+
+static bool bd_collect_profile(CFDictionaryRef info, void *ctx) {
+    NSDictionary *profile = (__bridge NSDictionary *)info;
+    if (![profile[(__bridge NSString *)kColorSyncProfileClass] isEqual:@"mntr"]) return true;
+    NSURL *url = profile[(__bridge NSString *)kColorSyncProfileURL];
+    NSString *name = profile[(__bridge NSString *)kColorSyncProfileDescription];
+    if (!url.path || name.length == 0) return true;
+    [(__bridge NSMutableArray *)ctx addObject:@[ name, url.path ]];
+    return true;
+}
+
+int bd_color_profiles(BDColorProfile *out, int max) {
+    NSMutableArray<NSArray<NSString *> *> *found = [NSMutableArray array];
+    ColorSyncIterateInstalledProfiles(bd_collect_profile, NULL, (__bridge void *)found, NULL);
+    [found sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
+        return [a[0] localizedStandardCompare:b[0]];
+    }];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    int count = 0;
+    for (NSArray<NSString *> *entry in found) {
+        if (count >= max) break;
+        if ([seen containsObject:entry[1]]) continue;
+        [seen addObject:entry[1]];
+        strlcpy(out[count].name, entry[0].UTF8String, sizeof(out[count].name));
+        strlcpy(out[count].path, entry[1].UTF8String, sizeof(out[count].path));
+        count++;
+    }
+    return count;
+}
+
+bool bd_display_profile(uint32_t display, char *path, int max) {
+    CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(display);
+    if (!uuid) return false;
+    NSDictionary *info = CFBridgingRelease(ColorSyncDeviceCopyDeviceInfo(kColorSyncDisplayDeviceClass, uuid));
+    CFRelease(uuid);
+    NSString *key = (__bridge NSString *)kColorSyncDeviceDefaultProfileID;
+    NSDictionary *factory = info[(__bridge NSString *)kColorSyncFactoryProfiles];
+    id profileID = factory[key] ?: key;
+    NSURL *url = nil;
+    NSDictionary *custom = info[(__bridge NSString *)kColorSyncCustomProfiles];
+    id customURL = custom[profileID];
+    if ([customURL isKindOfClass:NSURL.class]) url = customURL;
+    if (!url) {
+        NSDictionary *entry = factory[profileID];
+        if ([entry isKindOfClass:NSDictionary.class]) url = entry[(__bridge NSString *)kColorSyncDeviceProfileURL];
+    }
+    if (![url isKindOfClass:NSURL.class] || !url.path) return false;
+    strlcpy(path, url.path.UTF8String, max);
+    return true;
+}
+
+bool bd_profile_name(const char *path, char *buf, int max) {
+    NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    ColorSyncProfileRef profile = ColorSyncProfileCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!profile) return false;
+    NSString *name = CFBridgingRelease(ColorSyncProfileCopyDescriptionString(profile));
+    CFRelease(profile);
+    if (name.length == 0) return false;
+    strlcpy(buf, name.UTF8String, max);
+    return true;
+}
+
+bool bd_set_display_profile(uint32_t display, const char *path) {
+    CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(display);
+    if (!uuid) return false;
+    NSDictionary *info = CFBridgingRelease(ColorSyncDeviceCopyDeviceInfo(kColorSyncDisplayDeviceClass, uuid));
+    NSString *key = (__bridge NSString *)kColorSyncDeviceDefaultProfileID;
+    id profileID = info[(__bridge NSString *)kColorSyncFactoryProfiles][key] ?: key;
+    NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    NSDictionary *profiles = @{
+        profileID : url,
+        (__bridge NSString *)kColorSyncProfileUserScope : (__bridge NSString *)kCFPreferencesCurrentUser,
+    };
+    bool ok = ColorSyncDeviceSetCustomProfiles(kColorSyncDisplayDeviceClass, uuid, (__bridge CFDictionaryRef)profiles);
+    CFRelease(uuid);
+    return ok;
+}
