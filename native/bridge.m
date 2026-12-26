@@ -10,6 +10,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <dlfcn.h>
+#import <notify.h>
 
 #include "bridge.h"
 
@@ -528,9 +529,29 @@ static CGEventRef bd_tap_callback(CGEventTapProxy proxy, CGEventType type, CGEve
     return swallow ? NULL : event;
 }
 
+// This notification is only a hint. Always re-read the actual permission.
+bool bd_privacy_changed(void) {
+    static int token = NOTIFY_TOKEN_INVALID;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        notify_register_check("com.apple.tcc.access.changed", &token);
+    });
+    int changed = 0;
+    return token != NOTIFY_TOKEN_INVALID && notify_check(token, &changed) == NOTIFY_STATUS_OK && changed;
+}
+
 bool bd_accessibility_trusted(bool prompt) {
-    NSDictionary *options = @{(__bridge id)kAXTrustedCheckOptionPrompt : @(prompt)};
-    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+    @autoreleasepool {
+        NSMutableDictionary *options = [@{(__bridge id)kAXTrustedCheckOptionPrompt : @(prompt)} mutableCopy];
+#if defined(MAC_OS_VERSION_27_3) && __MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_VERSION_27_3
+        if (@available(macOS 27.3, *)) {
+            // Global media keys need more than a grant for one application.
+            options[(__bridge id)kAXTrustedCheckOptionTargetBundleIdentifier] =
+                (__bridge id)kAXTrustedCheckTargetAllApplications;
+        }
+#endif
+        return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+    }
 }
 
 bool bd_media_keys_start(bd_key_cb cb) {

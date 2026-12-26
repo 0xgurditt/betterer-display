@@ -104,6 +104,7 @@ void bd_status_item_install(bd_status_cb cb);
 typedef bool (*bd_key_cb)(int key, bool is_repeat, uint64_t modifier_flags, uint32_t display_under_cursor);
 bool bd_media_keys_start(bd_key_cb cb);
 void bd_media_keys_stop(void);
+bool bd_privacy_changed(void);
 bool bd_accessibility_trusted(bool prompt);
 
 typedef void (*bd_hotkey_cb)(int id);
