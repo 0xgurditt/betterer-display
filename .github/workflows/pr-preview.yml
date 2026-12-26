@@ -1,0 +1,60 @@
+name: macOS PR Preview
+run-name: macOS preview for PR #${{ github.event.pull_request.number }}
+
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.event.label.name == 'preview:mac'
+    runs-on: macos-15
+    timeout-minutes: 30
+    concurrency:
+      group: macos-pr-preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build preview DMG
+        id: dmg
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          scripts/make_dmg.sh
+          version=$(awk -F '"' '/^version = / { print $2; exit }' Cargo.toml)
+          name="BettererDisplay-PR-${PR_NUMBER}-${PR_SHA:0:12}"
+          mv "build/BettererDisplay-$version.dmg" "build/$name.dmg"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Upload preview
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.dmg.outputs.name }}-run-${{ github.run_attempt }}
+          path: build/${{ steps.dmg.outputs.name }}.dmg
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Link preview in the run summary
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          {
+            printf '[Download the macOS preview](%s)\n\n' "$ARTIFACT_URL"
+            printf 'Built from commit `%s` for Apple Silicon.\n\n' "$PR_SHA"
+            printf 'Extract the ZIP and open the DMG. Copy the app to a separate folder to keep your installed copy. macOS may require Open Anyway.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
