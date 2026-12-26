@@ -45,6 +45,8 @@ pub struct DisplayState {
     pub current: Option<Mode>,
     pub source: BrightnessSource,
     pub brightness: f32,
+    /// The app applied a black gamma table at DDC brightness zero.
+    ddc_blackout: bool,
     pub contrast: Option<f32>,
     pub volume: Option<f32>,
     pub muted: Option<bool>,
@@ -293,6 +295,7 @@ impl Controller {
                     current: None,
                     source: BrightnessSource::None,
                     brightness: 1.0,
+                    ddc_blackout: false,
                     contrast: None,
                     volume: None,
                     muted: None,
@@ -349,8 +352,15 @@ impl Controller {
             } else {
                 state.source = BrightnessSource::None;
             }
+            // Reconfiguration can reset the gamma table.
+            if state.ddc_blackout {
+                if state.source == BrightnessSource::Ddc {
+                    ffi::set_gamma_blackout(id);
+                } else if ffi::set_gamma_factor(id, 1.0) {
+                    state.ddc_blackout = false;
+                }
+            }
             if state.source == BrightnessSource::Software && state.brightness < 0.999 {
-                // Reconfiguration resets gamma tables.
                 ffi::set_gamma_factor(id, state.brightness);
             }
             displays.push(state);
@@ -392,12 +402,17 @@ impl Controller {
         match (code, result) {
             (vcp::BRIGHTNESS, ReadResult::Value(cur, max)) => {
                 d.ddc_max.insert(code, max);
-                d.brightness = fraction(cur, max);
+                if !d.ddc_blackout {
+                    d.brightness = fraction(cur, max);
+                }
                 d.source = BrightnessSource::Ddc;
                 d.ddc_confirmed = true;
             }
             (vcp::BRIGHTNESS, _) if !d.ddc_confirmed => {
                 // Monitor ignores DDC brightness: fall back to gamma dimming.
+                if d.ddc_blackout && ffi::set_gamma_factor(display, 1.0) {
+                    d.ddc_blackout = false;
+                }
                 d.source = BrightnessSource::Software;
                 d.brightness = soft.get(&d.key).copied().unwrap_or(1.0);
             }
@@ -473,6 +488,11 @@ impl Controller {
                 ffi::set_native_brightness(id, value);
             }
             BrightnessSource::Ddc => {
+                if value == 0.0 && !d.ddc_blackout {
+                    d.ddc_blackout = ffi::set_gamma_blackout(id);
+                } else if value > 0.0 && d.ddc_blackout && ffi::set_gamma_factor(id, 1.0) {
+                    d.ddc_blackout = false;
+                }
                 let max = d.ddc_max.get(&vcp::BRIGHTNESS).copied().unwrap_or(100);
                 if let Some((_, worker)) = self.workers.get(&id) {
                     worker.write(vcp::BRIGHTNESS, (value * max as f32).round() as u16);
@@ -979,7 +999,7 @@ impl Controller {
     /// Restore gamma tables and tear down virtual displays before quitting.
     pub fn shutdown(&mut self) {
         for d in &self.displays {
-            if d.source == BrightnessSource::Software {
+            if d.source == BrightnessSource::Software || d.ddc_blackout {
                 ffi::set_gamma_factor(d.id, 1.0);
             }
         }
