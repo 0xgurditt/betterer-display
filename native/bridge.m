@@ -191,7 +191,7 @@ bool bd_gamma_set_factor(uint32_t display, float factor) {
             if (original) {
                 const CGGammaValue *v = original.bytes;
                 uint32_t n = (uint32_t)(original.length / sizeof(CGGammaValue) / 3);
-                CGSetDisplayTransferByTable(display, n, v, v + n, v + 2 * n);
+                if (CGSetDisplayTransferByTable(display, n, v, v + n, v + 2 * n) != kCGErrorSuccess) return;
                 [gOriginalGamma removeObjectForKey:key];
             }
             ok = true;
@@ -212,7 +212,7 @@ bool bd_gamma_set_factor(uint32_t display, float factor) {
         const CGGammaValue *v = original.bytes;
         uint32_t n = (uint32_t)(original.length / sizeof(CGGammaValue) / 3);
         CGGammaValue r[256], g[256], b[256];
-        float f = MAX(0.05f, MIN(1.0f, factor));
+        float f = MAX(0.0f, MIN(1.0f, factor));
         for (uint32_t i = 0; i < n; i++) {
             r[i] = v[i] * f;
             g[i] = v[n + i] * f;
