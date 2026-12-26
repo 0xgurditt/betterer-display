@@ -543,13 +543,21 @@ bool bd_privacy_changed(void) {
 bool bd_accessibility_trusted(bool prompt) {
     @autoreleasepool {
         NSMutableDictionary *options = [@{(__bridge id)kAXTrustedCheckOptionPrompt : @(prompt)} mutableCopy];
-#if defined(MAC_OS_VERSION_27_3) && __MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_VERSION_27_3
-        if (@available(macOS 27.3, *)) {
-            // Global media keys need more than a grant for one application.
-            options[(__bridge id)kAXTrustedCheckOptionTargetBundleIdentifier] =
-                (__bridge id)kAXTrustedCheckTargetAllApplications;
+        // Release builds use an older SDK. Resolve the macOS 27.3 constants
+        // at runtime so per-app grants don't count as global media-key access.
+        static CFStringRef targetKey, allApps;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            CFStringRef const *key = dlsym(RTLD_DEFAULT, "kAXTrustedCheckOptionTargetBundleIdentifier");
+            CFStringRef const *all = dlsym(RTLD_DEFAULT, "kAXTrustedCheckTargetAllApplications");
+            if (key && all) {
+                targetKey = *key;
+                allApps = *all;
+            }
+        });
+        if (targetKey && allApps) {
+            options[(__bridge id)targetKey] = (__bridge id)allApps;
         }
-#endif
         return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
     }
 }

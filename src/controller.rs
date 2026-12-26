@@ -11,7 +11,7 @@ use crate::ddc::{self, ReadResult, vcp};
 use crate::edid::Edid;
 use crate::events::{self, Event, KeyRouting};
 use crate::ffi::{self, OsdKind};
-use crate::media_keys::MediaKeys;
+use crate::media_keys::{MediaKeys, PermissionPoll};
 use crate::settings::{DisabledDisplay, ModeSpec, Preset, PresetDisplay, Settings, VirtualConfig};
 use crate::virtual_display::{self, VirtualScreen};
 
@@ -147,25 +147,17 @@ impl Controller {
         }
         controller.refresh(cx);
         controller.apply_input_settings();
-        let mut last_local = controller.accessibility;
-        let mut retries = 0;
+        let mut poll = PermissionPoll::new(controller.accessibility);
         controller._tick = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(700)).await;
-                // AX can cache the previous answer in a running process. A fresh
-                // read wins until the local answer or system permissions change.
                 let local = ffi::accessibility_trusted(false);
-                if ffi::privacy_changed() {
-                    retries = 3;
-                }
-                let permission = if retries > 0 {
-                    let fresh = cx.background_executor().spawn(async { crate::media_keys::fresh_access() }).await;
-                    retries = if fresh.is_some() { 0 } else { retries - 1 };
-                    fresh
+                let fresh = if poll.needs_fresh_read(ffi::privacy_changed()) {
+                    cx.background_executor().spawn(async { crate::media_keys::fresh_access() }).await
                 } else {
-                    (local != last_local).then_some(local)
+                    None
                 };
-                last_local = local;
+                let permission = poll.resolve(local, fresh);
                 if this.update(cx, |c, cx| c.tick(permission, cx)).is_err() {
                     break;
                 }

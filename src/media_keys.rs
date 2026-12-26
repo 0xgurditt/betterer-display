@@ -34,6 +34,42 @@ impl MediaKeys {
     }
 }
 
+/// A fresh read overrides the cached AX answer until that answer changes.
+pub struct PermissionPoll {
+    last_local: bool,
+    retries: u8,
+}
+
+impl PermissionPoll {
+    pub fn new(local: bool) -> Self {
+        Self {
+            last_local: local,
+            retries: 0,
+        }
+    }
+
+    pub fn needs_fresh_read(&mut self, privacy_changed: bool) -> bool {
+        if privacy_changed {
+            self.retries = 3;
+        }
+        self.retries > 0
+    }
+
+    pub fn resolve(&mut self, local: bool, fresh: Option<bool>) -> Option<bool> {
+        let permission = if self.retries > 0 {
+            self.retries = if fresh.is_some() { 0 } else { self.retries - 1 };
+            fresh
+        } else {
+            (local != self.last_local).then_some(local)
+        };
+        // A failed probe must not consume a change needed by the fallback.
+        if permission.is_some() {
+            self.last_local = local;
+        }
+        permission
+    }
+}
+
 pub const CHECK_ARGUMENT: &str = "--check-accessibility";
 pub const GRANTED: i32 = 20;
 pub const DENIED: i32 = 21;
@@ -69,7 +105,30 @@ pub fn fresh_access() -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::MediaKeys::*;
+    use super::{MediaKeys::*, PermissionPoll};
+
+    #[test]
+    fn failed_reads_preserve_local_grants_and_revocations() {
+        for initial in [false, true] {
+            let mut poll = PermissionPoll::new(initial);
+            for attempt in 0..3 {
+                assert!(poll.needs_fresh_read(attempt == 0));
+                assert_eq!(poll.resolve(!initial, None), None);
+            }
+            assert!(!poll.needs_fresh_read(false));
+            assert_eq!(poll.resolve(!initial, None), Some(!initial));
+            assert_eq!(poll.resolve(!initial, None), None);
+        }
+    }
+
+    #[test]
+    fn fresh_read_wins_over_stale_local_answer() {
+        let mut poll = PermissionPoll::new(false);
+        assert!(poll.needs_fresh_read(true));
+        assert_eq!(poll.resolve(false, Some(true)), Some(true));
+        assert!(!poll.needs_fresh_read(false));
+        assert_eq!(poll.resolve(false, None), None);
+    }
 
     #[test]
     fn grant_revoke_and_restore() {
