@@ -158,7 +158,11 @@ pub fn set_native_brightness(display: u32, value: f32) -> bool {
 }
 
 pub fn set_gamma_factor(display: u32, factor: f32) -> bool {
-    unsafe { bd_gamma_set_factor(display, factor) }
+    unsafe { bd_gamma_set_factor(display, factor.max(0.05)) }
+}
+
+pub fn set_gamma_blackout(display: u32) -> bool {
+    unsafe { bd_gamma_set_factor(display, 0.0) }
 }
 
 // ----- Display configuration -------------------------------------------------
