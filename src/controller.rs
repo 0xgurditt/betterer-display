@@ -266,6 +266,27 @@ impl Controller {
         c
     }
 
+    /// Read the current session without restoring gamma, virtual displays or saved modes.
+    pub fn live_snapshot() -> Self {
+        let mut controller =
+            Self::empty(Settings::load(), ffi::accessibility_trusted(false), ffi::login_item_enabled());
+        for id in cg::online_displays() {
+            let facts = cg::facts(id);
+            let kind = if facts.builtin {
+                Kind::Builtin
+            } else if facts.vendor == virtual_display::VENDOR {
+                Kind::Virtual
+            } else {
+                Kind::External
+            };
+            let key = display_key(&facts);
+            controller.displays.push(DisplayState::new(facts, kind, format!("Display {id}"), key));
+        }
+        // This process never installs key routing, so the tap passes every event through.
+        controller.refresh_media_keys();
+        controller
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut settings = Settings::load();
         // Displays disabled in an earlier session that are back online were

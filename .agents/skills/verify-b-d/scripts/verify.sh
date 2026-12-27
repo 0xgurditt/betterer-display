@@ -8,8 +8,9 @@ case "${1:-ui}" in
     rustc --version
     cargo tree --locked --depth 1 --features verify-ui | grep gpui-pre
     exit 0 ;;
+  live) shift; exec python3 .agents/skills/verify-b-d/scripts/live.py "$@" ;;
   ui|no-images|all) ;;
-  *) echo "Usage: $0 [doctor|ui|no-images|all]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [doctor|ui|no-images|all|live [granted|denied]]" >&2; exit 2 ;;
 esac
 mode=${1:-ui}
 mkdir -p .verify

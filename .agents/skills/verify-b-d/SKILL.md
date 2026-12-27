@@ -20,3 +20,9 @@ V=.agents/skills/verify-b-d/scripts/verify.sh
 - **Cleanup** happens on process exit. The helper bounds the UI process to 30 seconds and removes its temporary HOME, retaining the run directory. Never kill another BettererDisplay process.
 
 For an uncovered feature, extend `src/verify.rs` and the relevant feature notes. Reuse measured bounds and dispatch GPUI input. Inject external conditions only at the boundary. Avoid calling controller setters to stand in for user actions. Keep native hardware calls out of the fixture, especially zero brightness, hotkeys, display configuration and the permission request button. If a prerequisite is unavailable, report the uncovered path.
+
+## Live Accessibility check
+
+Run `"$V" live` locally in a logged-in macOS session. Append `granted` or `denied` to require that state. For a reported regression on an authorized build, require `granted`. Keep this out of hosted CI.
+
+The script builds and verifies the local release bundle, then launches it twice via LaunchServices. Each process reads real settings and trust, briefly tests the listener if trusted and enabled, and draws hidden GPUI views. It never requests permission or installs the app. Inspect `.verify/live-*/build.log` and both JSON reports. Exit 1 means a mismatch and 2 means verification was incomplete. See [Accessibility](features/accessibility.md) for scope.

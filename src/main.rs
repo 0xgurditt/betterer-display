@@ -6,6 +6,7 @@ mod ddc;
 mod edid;
 mod events;
 mod ffi;
+mod live;
 mod media_keys;
 mod settings;
 mod ui;
@@ -21,6 +22,10 @@ fn main() {
             eprintln!("Verification failed: {error:#}");
             std::process::exit(1);
         }
+        return;
+    }
+    if args == ["--verify-live"] {
+        live::run();
         return;
     }
     if args == [media_keys::CHECK_ARGUMENT] {

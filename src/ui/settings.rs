@@ -68,6 +68,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::live::rendered(cx, false);
         let theme = cx.theme().clone();
         let (settings, media_keys, login_item) = {
             let c = self.controller.read(cx);
@@ -168,9 +169,9 @@ impl Render for SettingsView {
             ))
             .when_some(ax_status, |el, ax_status| {
                 let row = div();
-                #[cfg(feature = "verify-ui")]
-                let row = row.on_children_prepainted(|children, _, _| {
+                let row = row.on_children_prepainted(|children, window, cx| {
                     if let Some(bounds) = children.get(1) {
+                        crate::live::observe_button(cx, window, *bounds, false);
                         #[cfg(feature = "verify-ui")]
                         crate::verify::record("Grant Access", *bounds);
                     }

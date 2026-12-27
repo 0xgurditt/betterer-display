@@ -932,6 +932,7 @@ impl Panel {
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::live::rendered(cx, true);
         let p = Palette::new(cx);
         let (displays, settings, keys_blocked, disabled, virtual_configs) = {
             let c = self.controller.read(cx);
@@ -972,9 +973,9 @@ impl Render for Panel {
         if keys_blocked {
             let controller = self.controller.clone();
             let banner = div();
-            #[cfg(feature = "verify-ui")]
-            let banner = banner.on_children_prepainted(|children, _, _| {
+            let banner = banner.on_children_prepainted(|children, window, cx| {
                 if let Some(bounds) = children.get(2) {
+                    crate::live::observe_button(cx, window, *bounds, true);
                     #[cfg(feature = "verify-ui")]
                     crate::verify::record("Allow", *bounds);
                 }

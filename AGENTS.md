@@ -1,0 +1,7 @@
+# BettererDisplay verification
+
+- Reproduce the reported behavior first when possible. Add a focused regression test that fails before the fix. Use Rust tests for logic and the real GPUI views for interaction bugs.
+- Follow [.agents/skills/verify-b-d/SKILL.md](.agents/skills/verify-b-d/SKILL.md). From the repository root on macOS, set `V=.agents/skills/verify-b-d/scripts/verify.sh` and run `"$V" all`. Inspect the relevant screenshots. CI uses `"$V" no-images` for the GPUI journey.
+- For Accessibility, media key or signing changes, also run `"$V" live`. Use `"$V" live granted` when verifying a grant should persist. Report the observed trust, listener and both buttons. A denied-only run leaves the granted case open. Test actual upgrade retention separately with authorized builds.
+- Leave installed apps, privacy settings and physical displays untouched unless explicitly authorized. Report evidence paths, failures and anything unverified.
+- Before committing Rust changes, run `cargo fmt --all -- --check` and `cargo clippy --locked --release --all-targets -- -D warnings`. CI reports failures without editing the branch.
