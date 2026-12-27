@@ -10,13 +10,11 @@ pub enum MediaKeys {
 }
 
 impl MediaKeys {
-    pub fn refresh(
-        &mut self,
-        enabled: bool,
-        trusted: bool,
-        start: impl FnOnce() -> bool,
-        stop: impl FnOnce(),
-    ) -> bool {
+    pub fn needs_access(self) -> bool {
+        self == Self::NeedsAccess
+    }
+
+    pub fn refresh(&mut self, enabled: bool, trusted: bool, start: impl FnOnce() -> bool, stop: impl FnOnce()) -> bool {
         let previous = *self;
         if previous == Self::Active && !(enabled && trusted) {
             stop();
@@ -42,10 +40,7 @@ pub struct PermissionPoll {
 
 impl PermissionPoll {
     pub fn new(local: bool) -> Self {
-        Self {
-            last_local: local,
-            retries: 0,
-        }
+        Self { last_local: local, retries: 0 }
     }
 
     pub fn needs_fresh_read(&mut self, privacy_changed: bool) -> bool {
@@ -79,10 +74,7 @@ pub const DENIED: i32 = 21;
 pub fn fresh_access() -> Option<bool> {
     use std::time::{Duration, Instant};
 
-    let mut child = std::process::Command::new(std::env::current_exe().ok()?)
-        .arg(CHECK_ARGUMENT)
-        .spawn()
-        .ok()?;
+    let mut child = std::process::Command::new(std::env::current_exe().ok()?).arg(CHECK_ARGUMENT).spawn().ok()?;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         match child.try_wait() {
@@ -156,5 +148,46 @@ mod tests {
         assert_eq!(keys, Active);
         assert!(keys.refresh(false, true, || panic!(), || {}));
         assert_eq!(keys, Disabled);
+    }
+
+    #[test]
+    fn updated_build_uses_its_own_grant_even_when_cached_status_disagrees() {
+        for granted in [true, false] {
+            let mut poll = PermissionPoll::new(!granted);
+            let mut keys = Disabled;
+            keys.refresh(true, !granted, || true, || {});
+            assert!(poll.needs_fresh_read(true));
+            let permission = poll.resolve(!granted, Some(granted)).unwrap();
+            assert!(keys.refresh(true, permission, || true, || {}));
+            assert_eq!(keys.needs_access(), !granted);
+            // Another stale local reading must not undo the fresh result.
+            assert!(!poll.needs_fresh_read(false));
+            assert_eq!(poll.resolve(!granted, None), None);
+        }
+    }
+
+    #[test]
+    fn only_missing_permission_prompts_even_if_listener_cannot_start() {
+        let mut keys = Disabled;
+        assert!(!keys.needs_access());
+        keys.refresh(true, false, || panic!(), || panic!());
+        assert!(keys.needs_access());
+        keys.refresh(true, true, || false, || panic!());
+        assert!(!keys.needs_access());
+        keys.refresh(true, true, || true, || panic!());
+        assert!(!keys.needs_access());
+    }
+
+    #[test]
+    fn failed_probes_do_not_revoke_a_confirmed_grant_or_retry_forever() {
+        let mut poll = PermissionPoll::new(true);
+        for attempt in 0..3 {
+            assert!(poll.needs_fresh_read(attempt == 0));
+            assert_eq!(poll.resolve(true, None), None);
+        }
+        assert!(!poll.needs_fresh_read(false));
+        assert_eq!(poll.resolve(true, None), None);
+        assert!(poll.needs_fresh_read(true));
+        assert_eq!(poll.resolve(true, Some(false)), Some(false));
     }
 }

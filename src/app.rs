@@ -14,7 +14,7 @@ use crate::controller::Controller;
 use crate::events::{self, Event};
 use crate::ffi;
 use crate::ui::panel::{PANEL_WIDTH, Panel};
-use crate::ui::settings::SettingsView;
+use crate::ui::settings::{SETTINGS_HEIGHT, SETTINGS_WIDTH, SettingsView};
 
 /// A deferred menu command; native menu items dispatch [`RunCommand`] with
 /// an index into [`Shell::commands`].
@@ -127,11 +127,7 @@ fn toggle_panel(display: u32, x: f64, y: f64, w: f64, h: f64, cx: &mut App) {
         return;
     }
     // The click that deactivated (and closed) the panel shouldn't reopen it.
-    if cx
-        .global::<Shell>()
-        .panel_closed_at
-        .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
-    {
+    if cx.global::<Shell>().panel_closed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
         return;
     }
 
@@ -173,15 +169,15 @@ fn toggle_panel(display: u32, x: f64, y: f64, w: f64, h: f64, cx: &mut App) {
 
 pub fn open_settings(cx: &mut App) {
     close_panel(cx);
-    if let Some(handle) = cx.global::<Shell>().settings_window {
-        if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
-            cx.activate(true);
-            return;
-        }
+    if let Some(handle) = cx.global::<Shell>().settings_window
+        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+    {
+        cx.activate(true);
+        return;
     }
     let controller = cx.global::<Shell>().controller.clone();
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(480.0), px(560.0)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(SETTINGS_WIDTH), px(SETTINGS_HEIGHT)), cx)),
         titlebar: Some(TitlebarOptions {
             title: Some("BettererDisplay Settings".into()),
             appears_transparent: true,

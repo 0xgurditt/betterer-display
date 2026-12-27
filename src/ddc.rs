@@ -59,8 +59,7 @@ fn communicate(handle: u64, send: &[u8], mut reply: Option<&mut [u8]>) -> bool {
         }
         if let Some(buf) = reply.as_deref_mut() {
             thread::sleep(Duration::from_millis(50));
-            ok = ffi::av_read(handle, CHIP, OFFSET, buf)
-                && checksum(0x50, &buf[..buf.len() - 1]) == buf[buf.len() - 1];
+            ok = ffi::av_read(handle, CHIP, OFFSET, buf) && checksum(0x50, &buf[..buf.len() - 1]) == buf[buf.len() - 1];
         }
         if ok {
             return true;
@@ -107,6 +106,25 @@ enum Job {
     Write(u8, u16),
 }
 
+fn coalesce(jobs: Vec<Job>) -> (Vec<u8>, Vec<(u8, u16)>) {
+    let mut reads: Vec<u8> = Vec::new();
+    let mut writes: Vec<(u8, u16)> = Vec::new();
+    for job in jobs {
+        match job {
+            Job::Read(code) => {
+                if !reads.contains(&code) {
+                    reads.push(code)
+                }
+            }
+            Job::Write(code, value) => {
+                writes.retain(|(c, _)| *c != code);
+                writes.push((code, value));
+            }
+        }
+    }
+    (reads, writes)
+}
+
 /// A background thread that serializes DDC traffic for one display and
 /// coalesces rapid writes (e.g. dragging a slider) to the latest value.
 pub struct Worker {
@@ -124,21 +142,7 @@ impl Worker {
                     while let Ok(job) = rx.try_recv() {
                         jobs.push(job);
                     }
-                    let mut reads: Vec<u8> = Vec::new();
-                    let mut writes: Vec<(u8, u16)> = Vec::new();
-                    for job in jobs {
-                        match job {
-                            Job::Read(code) => {
-                                if !reads.contains(&code) {
-                                    reads.push(code)
-                                }
-                            }
-                            Job::Write(code, value) => {
-                                writes.retain(|(c, _)| *c != code);
-                                writes.push((code, value));
-                            }
-                        }
-                    }
+                    let (reads, writes) = coalesce(jobs);
                     for (code, value) in writes {
                         write(handle, code, value);
                     }
@@ -157,5 +161,24 @@ impl Worker {
 
     pub fn write(&self, code: u8, value: u16) {
         let _ = self.tx.send(Job::Write(code, value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Job::*, coalesce, vcp::*};
+
+    #[test]
+    fn rapid_slider_writes_keep_last_value_per_control_and_one_readback() {
+        let (reads, writes) = coalesce(vec![
+            Write(BRIGHTNESS, 10),
+            Read(BRIGHTNESS),
+            Write(VOLUME, 30),
+            Write(BRIGHTNESS, 65),
+            Write(BRIGHTNESS, 0),
+            Read(BRIGHTNESS),
+        ]);
+        assert_eq!(reads, [BRIGHTNESS]);
+        assert_eq!(writes, [(VOLUME, 30), (BRIGHTNESS, 0)]);
     }
 }

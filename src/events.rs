@@ -51,6 +51,22 @@ pub struct KeyRouting {
     pub volume: HashSet<u32>,
 }
 
+impl KeyRouting {
+    fn consumes(&self, key: i32, display: u32) -> bool {
+        match key {
+            KEY_BRIGHTNESS_UP | KEY_BRIGHTNESS_DOWN => {
+                self.brightness_enabled
+                    && if self.all_displays { !self.brightness.is_empty() } else { self.brightness.contains(&display) }
+            }
+            KEY_VOLUME_UP | KEY_VOLUME_DOWN | KEY_MUTE => {
+                self.volume_enabled
+                    && if self.all_displays { !self.volume.is_empty() } else { self.volume.contains(&display) }
+            }
+            _ => false,
+        }
+    }
+}
+
 pub static KEY_ROUTING: Mutex<Option<KeyRouting>> = Mutex::new(None);
 
 pub fn set_key_routing(routing: KeyRouting) {
@@ -64,25 +80,7 @@ pub extern "C" fn status_callback(display: u32, x: f64, y: f64, w: f64, h: f64) 
 pub extern "C" fn key_callback(key: i32, _repeat: bool, flags: u64, display: u32) -> bool {
     let guard = KEY_ROUTING.lock().unwrap();
     let Some(routing) = guard.as_ref() else { return false };
-    let consume = match key {
-        KEY_BRIGHTNESS_UP | KEY_BRIGHTNESS_DOWN => {
-            routing.brightness_enabled
-                && if routing.all_displays {
-                    !routing.brightness.is_empty()
-                } else {
-                    routing.brightness.contains(&display)
-                }
-        }
-        KEY_VOLUME_UP | KEY_VOLUME_DOWN | KEY_MUTE => {
-            routing.volume_enabled
-                && if routing.all_displays {
-                    !routing.volume.is_empty()
-                } else {
-                    routing.volume.contains(&display)
-                }
-        }
-        _ => false,
-    };
+    let consume = routing.consumes(key, display);
     if consume {
         let fine = flags & MOD_SHIFT != 0 && flags & MOD_OPTION != 0;
         send(Event::Key { key, display, fine });
@@ -103,4 +101,53 @@ pub extern "C" fn reconfiguration_callback(_display: u32, flags: u32, _user: *mu
 
 pub extern "C" fn outside_click_callback() {
     send(Event::OutsideClick);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn routing() -> KeyRouting {
+        KeyRouting {
+            brightness_enabled: true,
+            volume_enabled: true,
+            brightness: [10, 11].into(),
+            volume: [11].into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn leave_keys_to_macos_when_display_lacks_the_control() {
+        let keys = routing();
+        assert!(keys.consumes(KEY_BRIGHTNESS_UP, 10));
+        assert!(!keys.consumes(KEY_BRIGHTNESS_DOWN, 12));
+        assert!(!keys.consumes(KEY_VOLUME_DOWN, 10));
+        assert!(!keys.consumes(KEY_MUTE, 10));
+        assert!(keys.consumes(KEY_MUTE, 11));
+    }
+
+    #[test]
+    fn disabling_one_control_does_not_disable_the_other() {
+        let mut keys = routing();
+        keys.brightness_enabled = false;
+        assert!(!keys.consumes(KEY_BRIGHTNESS_DOWN, 11));
+        assert!(keys.consumes(KEY_VOLUME_UP, 11));
+        keys.brightness_enabled = true;
+        keys.volume_enabled = false;
+        assert!(keys.consumes(KEY_BRIGHTNESS_DOWN, 11));
+        assert!(!keys.consumes(KEY_MUTE, 11));
+    }
+
+    #[test]
+    fn all_displays_mode_releases_keys_when_last_eligible_monitor_disappears() {
+        let mut keys = routing();
+        keys.all_displays = true;
+        assert!(keys.consumes(KEY_VOLUME_UP, 12));
+        keys.volume.clear();
+        assert!(!keys.consumes(KEY_VOLUME_UP, 12));
+        assert!(keys.consumes(KEY_BRIGHTNESS_UP, 12));
+        keys.brightness.clear();
+        assert!(!keys.consumes(KEY_BRIGHTNESS_UP, 12));
+    }
 }

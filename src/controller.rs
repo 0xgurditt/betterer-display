@@ -68,7 +68,121 @@ pub struct DisplayState {
     pub ddc_confirmed: bool,
 }
 
+fn can_disconnect(displays: &[DisplayState], id: u32) -> bool {
+    displays.iter().any(|d| d.id != id && d.facts.mirror_of.is_none() && d.kind != Kind::Virtual)
+}
+
+fn reconnect_display(disabled: &mut Vec<DisabledDisplay>, id: u32, enable: impl FnOnce(u32, bool) -> bool) -> bool {
+    if !enable(id, true) {
+        return false;
+    }
+    disabled.retain(|d| d.id != id);
+    true
+}
+
+fn preset_displays(displays: &[DisplayState]) -> Vec<PresetDisplay> {
+    displays
+        .iter()
+        .filter(|d| !d.hidden && d.kind != Kind::Virtual)
+        .map(|d| PresetDisplay {
+            key: d.key.clone(),
+            name: d.name.clone(),
+            mode: d.current.as_ref().map(|m| ModeSpec {
+                width: m.width,
+                height: m.height,
+                hidpi: m.hidpi(),
+                refresh: m.refresh_hz(),
+            }),
+            brightness: (d.source != BrightnessSource::None).then_some(d.brightness),
+            contrast: d.contrast,
+            main: d.facts.main,
+        })
+        .collect()
+}
+
+fn preset_target<'a>(displays: &'a [DisplayState], entry: &PresetDisplay) -> Option<&'a DisplayState> {
+    displays.iter().find(|d| d.key == entry.key && !d.hidden)
+}
+
 impl DisplayState {
+    fn new(facts: DisplayFacts, kind: Kind, name: String, key: String) -> Self {
+        Self {
+            id: facts.id,
+            name,
+            kind,
+            facts,
+            key,
+            modes: Vec::new(),
+            current: None,
+            source: BrightnessSource::None,
+            brightness: 1.0,
+            ddc_blackout: false,
+            contrast: None,
+            volume: None,
+            muted: None,
+            input: None,
+            ddc_max: HashMap::new(),
+            ddc_handle: None,
+            rotation: None,
+            hdr: None,
+            color_profile: None,
+            edid: None,
+            hidpi_helper: None,
+            virtual_config: None,
+            hidden: false,
+            ddc_confirmed: false,
+        }
+    }
+
+    fn ddc_level(&mut self, value: f32, blackout: impl FnOnce() -> bool, restore: impl FnOnce() -> bool) -> u16 {
+        if value == 0.0 && !self.ddc_blackout {
+            self.ddc_blackout = blackout();
+        } else if value > 0.0 && self.ddc_blackout && restore() {
+            self.ddc_blackout = false;
+        }
+        let max = self.ddc_max.get(&vcp::BRIGHTNESS).copied().unwrap_or(100);
+        (value * max as f32).round() as u16
+    }
+
+    fn apply_read(
+        &mut self,
+        code: u8,
+        result: ReadResult,
+        software_brightness: f32,
+        restore_gamma: impl FnOnce() -> bool,
+    ) {
+        let fraction = |cur: u16, max: u16| if max == 0 { 0.0 } else { cur as f32 / max as f32 };
+        match (code, result) {
+            (vcp::BRIGHTNESS, ReadResult::Value(cur, max)) => {
+                self.ddc_max.insert(code, max);
+                if !self.ddc_blackout {
+                    self.brightness = fraction(cur, max);
+                }
+                self.source = BrightnessSource::Ddc;
+                self.ddc_confirmed = true;
+            }
+            (vcp::BRIGHTNESS, _) if !self.ddc_confirmed => {
+                // Monitor ignores DDC brightness: fall back to gamma dimming.
+                if self.ddc_blackout && restore_gamma() {
+                    self.ddc_blackout = false;
+                }
+                self.source = BrightnessSource::Software;
+                self.brightness = software_brightness;
+            }
+            (vcp::CONTRAST, ReadResult::Value(cur, max)) => {
+                self.ddc_max.insert(code, max);
+                self.contrast = Some(fraction(cur, max));
+            }
+            (vcp::VOLUME, ReadResult::Value(cur, max)) => {
+                self.ddc_max.insert(code, max);
+                self.volume = Some(fraction(cur, max));
+            }
+            (vcp::MUTE, ReadResult::Value(cur, _)) => self.muted = Some(cur == 1),
+            (vcp::INPUT_SOURCE, ReadResult::Value(cur, _)) => self.input = Some(cur),
+            _ => {}
+        }
+    }
+
     /// Display whose mode the resolution menu changes.
     pub fn mode_target(&self) -> u32 {
         self.hidpi_helper.unwrap_or(self.id)
@@ -120,19 +234,13 @@ fn key_serial(key: &str) -> u32 {
 }
 
 impl Controller {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut settings = Settings::load();
-        // Displays disabled in an earlier session that are back online were
-        // re-enabled by macOS (replug or reboot).
-        let online = cg::online_displays();
-        settings.disabled.retain(|d| !online.contains(&d.id));
-
-        let mut controller = Self {
+    fn empty(settings: Settings, accessibility: bool, login_item: bool) -> Self {
+        Self {
             displays: Vec::new(),
             settings,
             media_keys: MediaKeys::Disabled,
-            accessibility: ffi::accessibility_trusted(false),
-            login_item: ffi::login_item_enabled(),
+            accessibility,
+            login_item,
             workers: HashMap::new(),
             virtuals: HashMap::new(),
             hidpi_helpers: HashMap::new(),
@@ -140,7 +248,32 @@ impl Controller {
             refresh_task: None,
             save_task: None,
             _tick: None,
-        };
+        }
+    }
+
+    #[cfg(feature = "verify-ui")]
+    pub fn verification_fixture() -> Self {
+        let mut c = Self::empty(Settings::default(), false, false);
+        // No DDC workers, native hooks, refresh loop, or saved settings.
+        let mut display =
+            DisplayState::new(DisplayFacts::default(), Kind::External, "Test display".into(), "fixture".into());
+        display.source = BrightnessSource::Ddc;
+        display.brightness = 0.4;
+        display.volume = Some(0.3);
+        display.contrast = Some(0.5);
+        c.displays.push(display);
+        c.media_keys = MediaKeys::NeedsAccess;
+        c
+    }
+
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut settings = Settings::load();
+        // Displays disabled in an earlier session that are back online were
+        // re-enabled by macOS (replug or reboot).
+        let online = cg::online_displays();
+        settings.disabled.retain(|d| !online.contains(&d.id));
+
+        let mut controller = Self::empty(settings, ffi::accessibility_trusted(false), ffi::login_item_enabled());
 
         for config in controller.settings.virtual_screens.clone() {
             if config.enabled {
@@ -195,19 +328,19 @@ impl Controller {
             }
         }
 
-        if self.settings.sync_builtin {
-            if let Some(v) = builtin_value {
-                let previous = self.last_builtin_brightness.replace(v);
-                if previous.is_none_or(|p| (p - v).abs() > 0.004) {
-                    let targets: Vec<u32> = self
-                        .displays
-                        .iter()
-                        .filter(|d| matches!(d.source, BrightnessSource::Ddc | BrightnessSource::Software))
-                        .map(|d| d.id)
-                        .collect();
-                    for id in targets {
-                        self.set_brightness(id, v, false, cx);
-                    }
+        if self.settings.sync_builtin
+            && let Some(v) = builtin_value
+        {
+            let previous = self.last_builtin_brightness.replace(v);
+            if previous.is_none_or(|p| (p - v).abs() > 0.004) {
+                let targets: Vec<u32> = self
+                    .displays
+                    .iter()
+                    .filter(|d| matches!(d.source, BrightnessSource::Ddc | BrightnessSource::Software))
+                    .map(|d| d.id)
+                    .collect();
+                for id in targets {
+                    self.set_brightness(id, v, false, cx);
                 }
             }
         }
@@ -237,10 +370,7 @@ impl Controller {
         let helper_ids: HashMap<u32, String> =
             self.hidpi_helpers.iter().map(|(k, v)| (v.display_id, k.clone())).collect();
         let standalone_ids: HashMap<u32, u32> = self.virtuals.iter().map(|(cfg, v)| (v.display_id, *cfg)).collect();
-        let physical_externals = facts
-            .iter()
-            .filter(|f| !f.builtin && f.vendor != virtual_display::VENDOR)
-            .count();
+        let physical_externals = facts.iter().filter(|f| !f.builtin && f.vendor != virtual_display::VENDOR).count();
 
         let mut previous: HashMap<u32, DisplayState> = self.displays.drain(..).map(|d| (d.id, d)).collect();
         let mut displays = Vec::new();
@@ -285,32 +415,7 @@ impl Controller {
                     p.kind = kind;
                     p
                 }
-                None => DisplayState {
-                    id,
-                    name,
-                    kind,
-                    facts: f.clone(),
-                    key: key.clone(),
-                    modes: Vec::new(),
-                    current: None,
-                    source: BrightnessSource::None,
-                    brightness: 1.0,
-                    ddc_blackout: false,
-                    contrast: None,
-                    volume: None,
-                    muted: None,
-                    input: None,
-                    ddc_max: HashMap::new(),
-                    ddc_handle: None,
-                    rotation: None,
-                    hdr: None,
-                    color_profile: None,
-                    edid: None,
-                    hidpi_helper: None,
-                    virtual_config: None,
-                    hidden: false,
-                    ddc_confirmed: false,
-                },
+                None => DisplayState::new(f.clone(), kind, name, key.clone()),
             };
             state.key = key.clone();
             state.modes = cg::all_modes(mode_target);
@@ -396,38 +501,9 @@ impl Controller {
     }
 
     fn on_ddc_read(&mut self, display: u32, code: u8, result: ReadResult, cx: &mut Context<Self>) {
-        let soft = self.settings.software_brightness.clone();
         let Some(d) = self.displays.iter_mut().find(|d| d.id == display) else { return };
-        let fraction = |cur: u16, max: u16| if max == 0 { 0.0 } else { cur as f32 / max as f32 };
-        match (code, result) {
-            (vcp::BRIGHTNESS, ReadResult::Value(cur, max)) => {
-                d.ddc_max.insert(code, max);
-                if !d.ddc_blackout {
-                    d.brightness = fraction(cur, max);
-                }
-                d.source = BrightnessSource::Ddc;
-                d.ddc_confirmed = true;
-            }
-            (vcp::BRIGHTNESS, _) if !d.ddc_confirmed => {
-                // Monitor ignores DDC brightness: fall back to gamma dimming.
-                if d.ddc_blackout && ffi::set_gamma_factor(display, 1.0) {
-                    d.ddc_blackout = false;
-                }
-                d.source = BrightnessSource::Software;
-                d.brightness = soft.get(&d.key).copied().unwrap_or(1.0);
-            }
-            (vcp::CONTRAST, ReadResult::Value(cur, max)) => {
-                d.ddc_max.insert(code, max);
-                d.contrast = Some(fraction(cur, max));
-            }
-            (vcp::VOLUME, ReadResult::Value(cur, max)) => {
-                d.ddc_max.insert(code, max);
-                d.volume = Some(fraction(cur, max));
-            }
-            (vcp::MUTE, ReadResult::Value(cur, _)) => d.muted = Some(cur == 1),
-            (vcp::INPUT_SOURCE, ReadResult::Value(cur, _)) => d.input = Some(cur),
-            _ => {}
-        }
+        let software = self.settings.software_brightness.get(&d.key).copied().unwrap_or(1.0);
+        d.apply_read(code, result, software, || ffi::set_gamma_factor(display, 1.0));
         self.update_key_routing();
         cx.notify();
     }
@@ -488,14 +564,9 @@ impl Controller {
                 ffi::set_native_brightness(id, value);
             }
             BrightnessSource::Ddc => {
-                if value == 0.0 && !d.ddc_blackout {
-                    d.ddc_blackout = ffi::set_gamma_blackout(id);
-                } else if value > 0.0 && d.ddc_blackout && ffi::set_gamma_factor(id, 1.0) {
-                    d.ddc_blackout = false;
-                }
-                let max = d.ddc_max.get(&vcp::BRIGHTNESS).copied().unwrap_or(100);
+                let level = d.ddc_level(value, || ffi::set_gamma_blackout(id), || ffi::set_gamma_factor(id, 1.0));
                 if let Some((_, worker)) = self.workers.get(&id) {
-                    worker.write(vcp::BRIGHTNESS, (value * max as f32).round() as u16);
+                    worker.write(vcp::BRIGHTNESS, level);
                 }
             }
             BrightnessSource::Software => {
@@ -683,16 +754,8 @@ impl Controller {
         self.schedule_refresh(cx);
     }
 
-    /// Number of displays showing desktop content other than `id`.
-    fn other_visible_displays(&self, id: u32) -> usize {
-        self.displays
-            .iter()
-            .filter(|d| d.id != id && d.facts.mirror_of.is_none() && d.kind != Kind::Virtual)
-            .count()
-    }
-
     pub fn can_disconnect(&self, id: u32) -> bool {
-        self.other_visible_displays(id) > 0
+        can_disconnect(&self.displays, id)
     }
 
     pub fn disconnect(&mut self, id: u32, cx: &mut Context<Self>) {
@@ -709,9 +772,9 @@ impl Controller {
     }
 
     pub fn reconnect(&mut self, id: u32, cx: &mut Context<Self>) {
-        ffi::set_display_enabled(id, true);
-        self.settings.disabled.retain(|d| d.id != id);
-        self.save(cx);
+        if reconnect_display(&mut self.settings.disabled, id, ffi::set_display_enabled) {
+            self.save(cx);
+        }
         self.schedule_refresh(cx);
     }
 
@@ -743,11 +806,8 @@ impl Controller {
             return;
         }
         let modes = cg::all_modes(id);
-        let Some(native) = modes
-            .iter()
-            .filter(|m| !m.hidpi())
-            .max_by_key(|m| (m.native, m.pixel_width * m.pixel_height))
-            .cloned()
+        let Some(native) =
+            modes.iter().filter(|m| !m.hidpi()).max_by_key(|m| (m.native, m.pixel_width * m.pixel_height)).cloned()
         else {
             return;
         };
@@ -783,10 +843,8 @@ impl Controller {
                     eprintln!("HiDPI mirror failed: {err:#}");
                 }
                 let modes = cg::all_modes(helper_id);
-                let best = modes
-                    .iter()
-                    .filter(|m| m.hidpi())
-                    .min_by_key(|m| (m.width as i64 - want_width as i64).abs());
+                let best =
+                    modes.iter().filter(|m| m.hidpi()).min_by_key(|m| (m.width as i64 - want_width as i64).abs());
                 if let Some(mode) = best {
                     let _ = cg::set_mode(helper_id, mode);
                 }
@@ -798,12 +856,8 @@ impl Controller {
 
     fn stop_hidpi(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(helper) = self.hidpi_helpers.remove(key) {
-            let physical: Vec<u32> = self
-                .displays
-                .iter()
-                .filter(|d| d.key == key && d.kind == Kind::External)
-                .map(|d| d.id)
-                .collect();
+            let physical: Vec<u32> =
+                self.displays.iter().filter(|d| d.key == key && d.kind == Kind::External).map(|d| d.id).collect();
             for id in physical {
                 let _ = cg::set_mirror(id, None);
             }
@@ -880,24 +934,7 @@ impl Controller {
     // ----- Presets ----------------------------------------------------------
 
     pub fn save_preset(&mut self, cx: &mut Context<Self>) {
-        let displays = self
-            .displays
-            .iter()
-            .filter(|d| !d.hidden && d.kind != Kind::Virtual)
-            .map(|d| PresetDisplay {
-                key: d.key.clone(),
-                name: d.name.clone(),
-                mode: d.current.as_ref().map(|m| ModeSpec {
-                    width: m.width,
-                    height: m.height,
-                    hidpi: m.hidpi(),
-                    refresh: m.refresh_hz(),
-                }),
-                brightness: (d.source != BrightnessSource::None).then_some(d.brightness),
-                contrast: d.contrast,
-                main: d.facts.main,
-            })
-            .collect();
+        let displays = preset_displays(&self.displays);
         let name = format!("Preset {}", self.settings.presets.len() + 1);
         self.settings.presets.push(Preset { name, displays });
         self.save(cx);
@@ -908,7 +945,7 @@ impl Controller {
         let Some(preset) = self.settings.presets.get(index).cloned() else { return };
         let mut main = None;
         for entry in &preset.displays {
-            let Some(d) = self.displays.iter().find(|d| d.key == entry.key && !d.hidden) else { continue };
+            let Some(d) = preset_target(&self.displays, entry) else { continue };
             let id = d.id;
             if let Some(spec) = &entry.mode {
                 let mode = d
@@ -1017,3 +1054,6 @@ impl Controller {
 pub const HOTKEY_BRIGHTNESS_UP: i32 = 1;
 pub const HOTKEY_BRIGHTNESS_DOWN: i32 = 2;
 pub const HOTKEY_PRESET_BASE: i32 = 11;
+
+#[cfg(test)]
+mod tests;

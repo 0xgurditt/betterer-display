@@ -99,30 +99,15 @@ pub struct AvService {
     pub vendor: u32,
     pub product: u32,
     pub serial: u32,
-    pub name: String,
-    pub alnum_serial: String,
 }
 
 pub fn av_services() -> Vec<AvService> {
-    let mut raw = [AvServiceInfo {
-        handle: 0,
-        vendor: 0,
-        product: 0,
-        serial: 0,
-        name: [0; 64],
-        alnum_serial: [0; 32],
-    }; 16];
+    let mut raw =
+        [AvServiceInfo { handle: 0, vendor: 0, product: 0, serial: 0, name: [0; 64], alnum_serial: [0; 32] }; 16];
     let count = unsafe { bd_av_services_refresh(raw.as_mut_ptr(), raw.len() as i32) }.max(0) as usize;
     raw[..count]
         .iter()
-        .map(|info| AvService {
-            handle: info.handle,
-            vendor: info.vendor,
-            product: info.product,
-            serial: info.serial,
-            name: c_string(&info.name),
-            alnum_serial: c_string(&info.alnum_serial),
-        })
+        .map(|info| AvService { handle: info.handle, vendor: info.vendor, product: info.product, serial: info.serial })
         .collect()
 }
 
@@ -198,10 +183,7 @@ pub struct ColorProfile {
 pub fn color_profiles() -> Vec<ColorProfile> {
     let mut raw = vec![ColorProfileInfo { name: [0; 128], path: [0; 1024] }; 128];
     let count = unsafe { bd_color_profiles(raw.as_mut_ptr(), raw.len() as i32) }.max(0) as usize;
-    raw[..count]
-        .iter()
-        .map(|p| ColorProfile { name: c_string(&p.name), path: c_string(&p.path) })
-        .collect()
+    raw[..count].iter().map(|p| ColorProfile { name: c_string(&p.name), path: c_string(&p.path) }).collect()
 }
 
 /// File path of the display's current color profile.
@@ -302,7 +284,6 @@ pub enum OsdKind {
     Brightness = 0,
     Volume = 1,
     Muted = 2,
-    Contrast = 3,
 }
 
 pub fn show_osd(display: u32, kind: OsdKind, value: f32) {
@@ -326,10 +307,10 @@ pub fn open_pip(display: u32) {
 /// Adds a Liquid Glass background behind a GPUI window.
 pub fn apply_glass(window: &gpui::Window, corner_radius: f64) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    if let Ok(handle) = HasWindowHandle::window_handle(window) {
-        if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
-            unsafe { bd_window_apply_glass(appkit.ns_view.as_ptr(), corner_radius) };
-        }
+    if let Ok(handle) = HasWindowHandle::window_handle(window)
+        && let RawWindowHandle::AppKit(appkit) = handle.as_raw()
+    {
+        unsafe { bd_window_apply_glass(appkit.ns_view.as_ptr(), corner_radius) };
     }
 }
 

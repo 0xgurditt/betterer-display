@@ -71,6 +71,13 @@ jobs:
       - name: Build DMG
         run: scripts/make_dmg.sh
 
+      # The DMG build updates Cargo.lock for the generated release version.
+      - name: Test release version
+        run: cargo test --release --locked
+
+      - name: Verify release bundle and Accessibility probe
+        run: scripts/verify_release.sh
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
