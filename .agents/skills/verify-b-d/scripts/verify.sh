@@ -8,9 +8,37 @@ case "${1:-ui}" in
     rustc --version
     cargo tree --locked --depth 1 --features verify-ui | grep gpui-pre
     exit 0 ;;
-  live) shift; exec python3 .agents/skills/verify-b-d/scripts/live.py "$@" ;;
+  live)
+    shift
+    existing=false
+    if [[ ${1:-} == --existing ]]; then existing=true; shift; fi
+    if [[ $# -gt 1 || ( $# -eq 1 && $1 != granted && $1 != denied ) ]]; then
+      echo "Usage: $0 live [--existing] [granted|denied]" >&2
+      exit 2
+    fi
+    mkdir -p .verify
+    run=$(mktemp -d "$PWD/.verify/live-XXXXXXXX")
+    echo "Evidence: $run"
+    app=build/BettererDisplay.app
+    if ! $existing && [[ ${SIGN_IDENTITY:--} == - ]]; then
+      echo "Ad-hoc rebuilds may lose trust. Use live --existing for an already authorized local bundle." >&2
+    fi
+    (
+      set -e
+      git rev-parse HEAD
+      git status --short
+      sw_vers
+      if $existing; then
+        echo "Reusing local bundle. Checkout revision does not establish bundle provenance."
+      else
+        scripts/bundle.sh
+      fi
+      codesign --verify --deep --strict "$app"
+      codesign -dv --verbose=4 "$app"
+    ) > "$run/build.log" 2>&1
+    exec cargo run --locked --release -q -p bd-verify -- live "$run" "$@" ;;
   ui|no-images|ci|all) ;;
-  *) echo "Usage: $0 [doctor|ui|no-images|ci|all|live [granted|denied]]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [doctor|ui|no-images|ci|all|live [--existing] [granted|denied]]" >&2; exit 2 ;;
 esac
 mode=${1:-ui}
 mkdir -p .verify
@@ -20,7 +48,7 @@ verify() {
   echo "mode=$mode revision=$(git rev-parse HEAD)"
   git status --short
   if [[ $mode == all || $mode == ci ]]; then
-    cargo test --release --locked
+    cargo test --workspace --release --locked
   fi
   # Resolve the binary from Cargo, including when a custom target dir is set.
   profile=dev
@@ -29,23 +57,7 @@ verify() {
     export BD_VERIFY_NO_IMAGES=1
     profile=release
   fi
-  cargo build --locked --features verify-ui --profile "$profile" --message-format=json-render-diagnostics |
-    python3 -c '
-import json, sys
-for event in map(json.loads, sys.stdin):
-    if event.get("executable") and event["target"]["name"] == "bettererdisplay":
-        print(event["executable"])
-' > "$run/binary.txt"
-  binary=$(cat "$run/binary.txt")
-  test -x "$binary"
-  echo "Driving $binary"
-  mkdir "$run/frames"
-  python3 - "$binary" "$run/frames" <<'PY'
-import os, subprocess, sys, tempfile
-with tempfile.TemporaryDirectory(prefix="bd-home-") as home:
-    subprocess.run([sys.argv[1], "--verify-ui", sys.argv[2]],
-                   env=dict(os.environ, HOME=home), timeout=30, check=True)
-PY
+  cargo run --locked --release -q -p bd-verify -- ui "$run" "$profile"
   if [[ $profile == dev ]]; then
     for n in 01 02 03 04 05 06 07 08 09 10; do
       test -s "$run/frames/$n-"*.png

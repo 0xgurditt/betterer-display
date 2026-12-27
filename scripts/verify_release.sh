@@ -11,11 +11,4 @@ hdiutil verify "build/BettererDisplay-$version.dmg"
 
 # The runner may have either permission state. A crash, hang, or accidental
 # normal CLI exit must never be interpreted as a successful check.
-python3 - "$app/Contents/MacOS/BettererDisplay" <<'PY'
-import subprocess
-import sys
-
-result = subprocess.run([sys.argv[1], "--check-accessibility"], timeout=10)
-if result.returncode not in (20, 21):
-    sys.exit(f"Unexpected Accessibility probe exit code {result.returncode}")
-PY
+cargo run --locked --release -q -p bd-verify -- probe "$app/Contents/MacOS/BettererDisplay"

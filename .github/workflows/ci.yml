@@ -27,7 +27,7 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --release --locked --all-targets -- -D warnings
+      - run: cargo clippy --workspace --release --locked --all-targets -- -D warnings
 
   tests:
     name: Regression Tests

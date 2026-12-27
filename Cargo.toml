@@ -24,3 +24,6 @@ cc = "1.12.0"
 
 [features]
 verify-ui = ["gpui_platform/test-support"]
+
+[workspace]
+members = ["tools/verify"]
