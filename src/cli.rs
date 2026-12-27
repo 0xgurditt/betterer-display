@@ -58,18 +58,14 @@ fn targets() -> Vec<Target> {
     let externals = facts.iter().filter(|f| !f.builtin && f.vendor != virtual_display::VENDOR).count();
     facts
         .iter()
-        .map(|f| Target {
-            id: f.id,
-            name: display_name(f.id),
-            ddc: ddc_handle_for(f, &services, externals),
-        })
+        .map(|f| Target { id: f.id, name: display_name(f.id), ddc: ddc_handle_for(f, &services, externals) })
         .collect()
 }
 
 fn select(selector: &str) -> Result<Target> {
     let all = targets();
     let lower = selector.to_lowercase();
-    let pick = |pred: &dyn Fn(&Target) -> bool| all.iter().position(|t| pred(t));
+    let pick = |pred: &dyn Fn(&Target) -> bool| all.iter().position(pred);
     let index = match lower.as_str() {
         "main" => pick(&|t| t.id == cg::main_display()),
         "builtin" | "internal" => pick(&|t| cg::facts(t.id).builtin),
@@ -151,11 +147,11 @@ pub fn run(args: &[String]) -> Result<()> {
                 return Ok(());
             }
             let result = ddc::read(require_ddc(&t)?, property_code(property)?);
-            if property == "input" {
-                if let ddc::ReadResult::Value(cur, _) = result {
-                    println!("{} (0x{:02X})", ddc::input_name(cur), cur);
-                    return Ok(());
-                }
+            if property == "input"
+                && let ddc::ReadResult::Value(cur, _) = result
+            {
+                println!("{} (0x{:02X})", ddc::input_name(cur), cur);
+                return Ok(());
             }
             print_read(result);
         }

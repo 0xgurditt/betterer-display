@@ -36,14 +36,8 @@ impl Edid {
 
         for block in data[54..126].chunks(18) {
             if block[0] == 0 && block[1] == 0 {
-                let text = || {
-                    String::from_utf8_lossy(&block[5..18])
-                        .split('\n')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string()
-                };
+                let text =
+                    || String::from_utf8_lossy(&block[5..18]).split('\n').next().unwrap_or("").trim().to_string();
                 match block[3] {
                     0xFC => edid.name = Some(text()),
                     0xFF => edid.serial_text = Some(text()),
