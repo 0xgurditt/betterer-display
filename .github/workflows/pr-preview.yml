@@ -25,7 +25,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Build preview DMG
+      - name: Build and verify preview DMG
         id: dmg
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -33,6 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           scripts/make_dmg.sh
+          scripts/verify_release.sh
           version=$(awk -F '"' '/^version = / { print $2; exit }' Cargo.toml)
           name="BettererDisplay-PR-${PR_NUMBER}-${PR_SHA:0:12}"
           mv "build/BettererDisplay-$version.dmg" "build/$name.dmg"

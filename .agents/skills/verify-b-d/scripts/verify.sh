@@ -9,8 +9,8 @@ case "${1:-ui}" in
     cargo tree --locked --depth 1 --features verify-ui | grep gpui-pre
     exit 0 ;;
   live) shift; exec python3 .agents/skills/verify-b-d/scripts/live.py "$@" ;;
-  ui|no-images|all) ;;
-  *) echo "Usage: $0 [doctor|ui|no-images|all|live [granted|denied]]" >&2; exit 2 ;;
+  ui|no-images|ci|all) ;;
+  *) echo "Usage: $0 [doctor|ui|no-images|ci|all|live [granted|denied]]" >&2; exit 2 ;;
 esac
 mode=${1:-ui}
 mkdir -p .verify
@@ -19,13 +19,13 @@ echo "Evidence: $run"
 verify() {
   echo "mode=$mode revision=$(git rev-parse HEAD)"
   git status --short
-  if [[ $mode == all ]]; then
+  if [[ $mode == all || $mode == ci ]]; then
     cargo test --release --locked
   fi
   # Resolve the binary from Cargo, including when a custom target dir is set.
   profile=dev
   unset BD_VERIFY_NO_IMAGES
-  if [[ $mode == no-images ]]; then
+  if [[ $mode == no-images || $mode == ci ]]; then
     export BD_VERIFY_NO_IMAGES=1
     profile=release
   fi
@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix="bd-home-") as home:
     subprocess.run([sys.argv[1], "--verify-ui", sys.argv[2]],
                    env=dict(os.environ, HOME=home), timeout=30, check=True)
 PY
-  if [[ $mode != no-images ]]; then
+  if [[ $profile == dev ]]; then
     for n in 01 02 03 04 05 06 07 08 09 10; do
       test -s "$run/frames/$n-"*.png
     done
