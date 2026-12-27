@@ -23,8 +23,9 @@ case "${1:-ui}" in
     if ! $existing && [[ ${SIGN_IDENTITY:--} == - ]]; then
       echo "Ad-hoc rebuilds may lose trust. Use live --existing for an already authorized local bundle." >&2
     fi
+    # Preserve errexit for every preparation command. The runner owns exit codes after exec.
+    trap 'echo "UNVERIFIED: live setup failed. See $run/build.log" >&2; exit 2' EXIT
     (
-      set -e
       git rev-parse HEAD
       git status --short
       sw_vers
