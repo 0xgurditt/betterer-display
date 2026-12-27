@@ -873,7 +873,7 @@ impl Render for Panel {
         let (displays, settings, keys_blocked, disabled, virtual_configs) = {
             let c = self.controller.read(cx);
             let displays: Vec<DisplayState> = c.displays.iter().filter(|d| !d.hidden).cloned().collect();
-            let blocked = (c.settings.media_keys || c.settings.volume_keys) && !c.accessibility;
+            let blocked = c.media_keys == crate::media_keys::MediaKeys::NeedsAccess;
             let virtuals: Vec<(crate::settings::VirtualConfig, bool)> =
                 c.settings.virtual_screens.iter().map(|v| (v.clone(), c.virtual_running(v.id))).collect();
             (displays, c.settings.clone(), blocked, c.settings.disabled.clone(), virtuals)
@@ -930,7 +930,7 @@ impl Render for Panel {
                             .flex_1()
                             .min_w_0()
                             .text_xs()
-                            .child("Allow Accessibility access so the brightness keys can control your monitor."),
+                            .child("Enable BettererDisplay in Accessibility settings to use brightness or volume keys."),
                     )
                     .child(
                         Button::new("grant-ax")

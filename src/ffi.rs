@@ -73,6 +73,7 @@ unsafe extern "C" {
     fn bd_status_item_install(cb: StatusCallback);
     fn bd_media_keys_start(cb: KeyCallback) -> bool;
     fn bd_media_keys_stop();
+    fn bd_privacy_changed() -> bool;
     fn bd_accessibility_trusted(prompt: bool) -> bool;
     fn bd_hotkey_register(id: i32, key_code: u32, modifiers: u32, cb: HotkeyCallback) -> bool;
     fn bd_hotkeys_clear();
@@ -278,6 +279,10 @@ pub fn start_media_keys(cb: KeyCallback) -> bool {
 
 pub fn stop_media_keys() {
     unsafe { bd_media_keys_stop() }
+}
+
+pub fn privacy_changed() -> bool {
+    unsafe { bd_privacy_changed() }
 }
 
 pub fn accessibility_trusted(prompt: bool) -> bool {

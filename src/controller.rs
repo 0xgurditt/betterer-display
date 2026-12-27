@@ -11,6 +11,7 @@ use crate::ddc::{self, ReadResult, vcp};
 use crate::edid::Edid;
 use crate::events::{self, Event, KeyRouting};
 use crate::ffi::{self, OsdKind};
+use crate::media_keys::{MediaKeys, PermissionPoll};
 use crate::settings::{DisabledDisplay, ModeSpec, Preset, PresetDisplay, Settings, VirtualConfig};
 use crate::virtual_display::{self, VirtualScreen};
 
@@ -98,8 +99,8 @@ impl DisplayState {
 pub struct Controller {
     pub displays: Vec<DisplayState>,
     pub settings: Settings,
-    pub accessibility: bool,
-    pub keys_active: bool,
+    pub media_keys: MediaKeys,
+    accessibility: bool,
     pub login_item: bool,
     workers: HashMap<u32, (u64, ddc::Worker)>,
     virtuals: HashMap<u32, VirtualScreen>,
@@ -129,8 +130,8 @@ impl Controller {
         let mut controller = Self {
             displays: Vec::new(),
             settings,
+            media_keys: MediaKeys::Disabled,
             accessibility: ffi::accessibility_trusted(false),
-            keys_active: false,
             login_item: ffi::login_item_enabled(),
             workers: HashMap::new(),
             virtuals: HashMap::new(),
@@ -148,10 +149,18 @@ impl Controller {
         }
         controller.refresh(cx);
         controller.apply_input_settings();
+        let mut poll = PermissionPoll::new(controller.accessibility);
         controller._tick = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(700)).await;
-                if this.update(cx, |c, cx| c.tick(cx)).is_err() {
+                let local = ffi::accessibility_trusted(false);
+                let fresh = if poll.needs_fresh_read(ffi::privacy_changed()) {
+                    cx.background_executor().spawn(async { crate::media_keys::fresh_access() }).await
+                } else {
+                    None
+                };
+                let permission = poll.resolve(local, fresh);
+                if this.update(cx, |c, cx| c.tick(permission, cx)).is_err() {
                     break;
                 }
             }
@@ -171,7 +180,7 @@ impl Controller {
         }
     }
 
-    fn tick(&mut self, cx: &mut Context<Self>) {
+    fn tick(&mut self, permission: Option<bool>, cx: &mut Context<Self>) {
         let mut changed = false;
         let mut builtin_value = None;
         for d in self.displays.iter_mut().filter(|d| d.source == BrightnessSource::Native) {
@@ -203,13 +212,10 @@ impl Controller {
             }
         }
 
-        let wants_keys = self.settings.media_keys || self.settings.volume_keys;
-        if wants_keys && !self.keys_active {
-            if ffi::accessibility_trusted(false) {
-                self.apply_input_settings();
-                changed = true;
-            }
+        if let Some(trusted) = permission {
+            self.accessibility = trusted;
         }
+        changed |= self.refresh_media_keys();
         if changed {
             cx.notify();
         }
@@ -954,21 +960,17 @@ impl Controller {
         cx.notify();
     }
 
-    fn apply_input_settings(&mut self) {
-        let wants_keys = self.settings.media_keys || self.settings.volume_keys;
-        if wants_keys {
-            // `AXIsProcessTrusted` can report false for a while after access is
-            // granted (or after a re-sign), so also try the event tap itself: it
-            // only succeeds when the process really has Accessibility access.
-            if !self.keys_active {
-                self.keys_active = ffi::start_media_keys(events::key_callback);
-            }
-            self.accessibility = self.keys_active || ffi::accessibility_trusted(false);
-        } else if self.keys_active {
-            ffi::stop_media_keys();
-            self.keys_active = false;
-        }
+    fn refresh_media_keys(&mut self) -> bool {
+        self.media_keys.refresh(
+            self.settings.media_keys || self.settings.volume_keys,
+            self.accessibility,
+            || ffi::start_media_keys(events::key_callback),
+            ffi::stop_media_keys,
+        )
+    }
 
+    fn apply_input_settings(&mut self) {
+        self.refresh_media_keys();
         ffi::clear_hotkeys();
         if self.settings.hotkeys {
             const CTRL_OPT_CMD: u32 = 0x1000 | 0x0800 | 0x0100;
@@ -982,10 +984,10 @@ impl Controller {
     }
 
     pub fn request_accessibility(&mut self, cx: &mut Context<Self>) {
-        // Shows the system prompt if access hasn't been granted yet.
+        // The prompt is asynchronous and may be suppressed after a denial.
+        // Open the pane as well so a repeat click always leads somewhere.
         ffi::accessibility_trusted(true);
-        self.apply_input_settings();
-        cx.notify();
+        cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
     }
 
     pub fn set_login_item(&mut self, enabled: bool, cx: &mut Context<Self>) {

@@ -1,7 +1,7 @@
 //! Settings window.
 
 use gpui::{
-    App, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window, div,
+    App, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
 use gpui_component::{
     ActiveTheme, StyledExt,
@@ -10,6 +10,7 @@ use gpui_component::{
 };
 
 use crate::controller::Controller;
+use crate::media_keys::MediaKeys;
 use crate::settings::Settings;
 
 pub struct SettingsView {
@@ -57,19 +58,18 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let (settings, accessibility, keys_active, login_item) = {
+        let (settings, media_keys, login_item) = {
             let c = self.controller.read(cx);
-            (c.settings.clone(), c.accessibility, c.keys_active, c.login_item)
+            (c.settings.clone(), c.media_keys, c.login_item)
         };
         let login_controller = self.controller.clone();
         let ax_controller = self.controller.clone();
 
-        let ax_status: SharedString = if accessibility && keys_active {
-            "Accessibility access granted — media keys are active.".into()
-        } else if accessibility {
-            "Accessibility access granted.".into()
-        } else {
-            "Media keys need Accessibility access.".into()
+        let ax_status = match media_keys {
+            MediaKeys::Disabled => None,
+            MediaKeys::NeedsAccess => Some("Enable BettererDisplay in Privacy & Security → Accessibility."),
+            MediaKeys::Active => Some("Accessibility access granted — media keys are active."),
+            MediaKeys::Unavailable => Some("Accessibility access granted. Retrying media keys…"),
         };
 
         let cli_path = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
@@ -148,22 +148,24 @@ impl Render for SettingsView {
                 |s, on| s.hotkeys = on,
                 cx,
             ))
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap_3()
-                    .mt_2()
-                    .p_3()
-                    .rounded_lg()
-                    .bg(theme.foreground.opacity(0.06))
-                    .child(div().flex_1().text_xs().child(ax_status))
-                    .when_not(accessibility, |el| {
-                        el.child(Button::new("ax").primary().label("Grant Access").on_click(move |_, _, cx| {
-                            ax_controller.update(cx, |c, cx| c.request_accessibility(cx));
-                        }))
-                    }),
-            )
+            .when_some(ax_status, |el, ax_status| {
+                el.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_3()
+                        .mt_2()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(theme.foreground.opacity(0.06))
+                        .child(div().flex_1().text_xs().child(ax_status))
+                        .when(media_keys == MediaKeys::NeedsAccess, |el| {
+                            el.child(Button::new("ax").primary().label("Grant Access").on_click(move |_, _, cx| {
+                                ax_controller.update(cx, |c, cx| c.request_accessibility(cx));
+                            }))
+                        }),
+                )
+            })
             .child(
                 div()
                     .mt_3()
@@ -171,15 +173,5 @@ impl Render for SettingsView {
                     .text_color(theme.muted_foreground)
                     .child(format!("Command line: {cli_path} help")),
             )
-    }
-}
-
-trait WhenNot: Sized {
-    fn when_not(self, condition: bool, f: impl FnOnce(Self) -> Self) -> Self;
-}
-
-impl<T: Sized> WhenNot for T {
-    fn when_not(self, condition: bool, f: impl FnOnce(Self) -> Self) -> Self {
-        if condition { self } else { f(self) }
     }
 }
