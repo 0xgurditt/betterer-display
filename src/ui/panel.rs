@@ -1136,6 +1136,16 @@ impl Render for Panel {
             ),
         );
 
+        let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+        let footer = div().h_flex().justify_center().text_xs().text_color(p.muted).child(version);
+        #[cfg(feature = "verify-ui")]
+        let footer = footer.on_children_prepainted(move |children, _, _| {
+            if let Some(bounds) = children.first() {
+                crate::verify::record(version, *bounds);
+            }
+        });
+        content = content.child(footer);
+
         // Measure the natural content height and size the window to fit.
         let max_height = self.max_height;
         content = content.child(

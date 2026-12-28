@@ -83,6 +83,11 @@ impl Journey<'_> {
         );
         ensure!(find("Contrast").is_some() == expanded, "{label}: wrong expansion state");
         ensure!(find("Brightness").is_some() && find("Volume").is_some(), "{label}: missing sliders");
+        let version = find(concat!("Version ", env!("CARGO_PKG_VERSION"))).context("missing panel version")?;
+        ensure!(
+            version.top() > at("Volume", 0.5)?.y && version.bottom() <= px(650.) && version.size.width > px(0.),
+            "{label}: panel version outside the visible footer"
+        );
         Ok(())
     }
 
