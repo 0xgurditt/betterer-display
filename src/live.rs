@@ -19,7 +19,6 @@ use serde_json::json;
 #[derive(Default)]
 struct Buttons {
     rendered: [bool; 2],
-    panel: Option<bool>,
     settings: Option<bool>,
 }
 impl Global for Buttons {}
@@ -31,7 +30,7 @@ pub fn rendered(cx: &mut App, panel: bool) {
 }
 
 // A missing button and one clipped by the viewport are different failures.
-pub fn observe_button(cx: &mut App, window: &Window, bounds: Bounds<Pixels>, panel: bool) {
+pub fn observe_button(cx: &mut App, window: &Window, bounds: Bounds<Pixels>) {
     if !cx.has_global::<Buttons>() {
         return;
     }
@@ -42,11 +41,7 @@ pub fn observe_button(cx: &mut App, window: &Window, bounds: Bounds<Pixels>, pan
         && bounds.bottom() <= window.viewport_size().height
         && bounds.size.width > px(0.)
         && bounds.size.height > px(0.);
-    if panel {
-        buttons.panel = Some(visible);
-    } else {
-        buttons.settings = Some(visible);
-    }
+    buttons.settings = Some(visible);
 }
 
 fn inspect(cx: &mut App) -> Result<serde_json::Value> {
@@ -56,7 +51,7 @@ fn inspect(cx: &mut App) -> Result<serde_json::Value> {
     let fresh = media_keys::fresh_access();
     let controller = cx.new(|_| Controller::live_snapshot());
     let c = controller.read(cx);
-    let enabled = c.settings.media_keys || c.settings.volume_keys;
+    let enabled = c.settings.media_keys_enabled();
     let state = c.media_keys;
     let displays = c.displays.len();
     if state == MediaKeys::Active {
@@ -101,7 +96,7 @@ fn inspect(cx: &mut App) -> Result<serde_json::Value> {
     Ok(json!({
         "pid":std::process::id(), "executable":std::env::current_exe()?, "version":env!("CARGO_PKG_VERSION"),
         "displays":displays, "enabled":enabled, "fresh_trust":fresh, "local_trust":ffi::accessibility_trusted(false),
-        "listener":format!("{state:?}"), "allow":buttons.panel, "grant_access":buttons.settings
+        "listener":format!("{state:?}"), "grant_access":buttons.settings
     }))
 }
 

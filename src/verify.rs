@@ -65,7 +65,7 @@ impl Journey<'_> {
         self.event(MouseUpEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() })
     }
 
-    fn check(&mut self, label: &str, expected: [f32; 3], allow: bool, expanded: bool) -> Result<()> {
+    fn check(&mut self, label: &str, expected: [f32; 3], expanded: bool) -> Result<()> {
         let values = self.cx.update(|app| {
             let d = &self.controller.read(app).displays[0];
             [d.brightness, d.volume.unwrap(), d.contrast.unwrap()]
@@ -81,16 +81,20 @@ impl Journey<'_> {
             values.iter().zip(expected).all(|(v, e)| (v - e).abs() < 0.005),
             "{label}: expected {expected:?}, got {values:?}"
         );
-        ensure!(find("Allow").is_some() == allow, "{label}: wrong Allow visibility");
         ensure!(find("Contrast").is_some() == expanded, "{label}: wrong expansion state");
         ensure!(find("Brightness").is_some() && find("Volume").is_some(), "{label}: missing sliders");
+        let version = find(concat!("Version ", env!("CARGO_PKG_VERSION"))).context("missing panel version")?;
+        ensure!(
+            version.top() > at("Volume", 0.5)?.y && version.bottom() <= px(650.) && version.size.width > px(0.),
+            "{label}: panel version outside the visible footer"
+        );
         Ok(())
     }
 
     fn permission(&mut self, granted: bool) -> Result<()> {
         println!("simulate macOS permission granted={granted}");
         self.controller.update(&mut self.cx, |c, cx| {
-            c.media_keys.refresh(true, granted, || true, || {});
+            c.simulate_access(granted);
             cx.notify();
         });
         self.draw()
@@ -114,12 +118,37 @@ pub fn run(args: &[String]) -> Result<()> {
         cx.new(|cx| Root::new(panel, window, cx))
     })?;
     let mut ui = Journey { cx, window: handle.into(), controller, out, images };
+    let panel = ui.window;
+    let settings = ui.cx.open_window(size(px(SETTINGS_WIDTH), px(SETTINGS_HEIGHT)), |window, cx| {
+        let view = cx.new(|cx| crate::ui::settings::SettingsView::new(ui.controller.clone(), window, cx));
+        cx.new(|cx| Root::new(view, window, cx))
+    })?;
+    ui.window = settings.into();
     ui.draw()?;
-    ui.check("01-denied", [0.4, 0.3, 0.5], true, false)?;
+    ensure!(find("Grant Access").is_none(), "fresh install requested access");
+    if images {
+        ui.cx.capture_screenshot(ui.window)?.save(out.join("00-defaults.png"))?;
+    }
+    for name in ["media-keys", "volume-keys"] {
+        ui.click(name, 0.5)?;
+        ensure!(find("Grant Access").is_some(), "{name} opt-in missing access action");
+        ui.click(name, 0.5)?;
+        ensure!(find("Grant Access").is_none(), "disabled {name} still requesting access");
+    }
+    ui.click("media-keys", 0.5)?;
+    ui.click("volume-keys", 0.5)?;
+    let prompts = ui.cx.update(|app| ui.controller.read(app).simulated_prompts);
+    ensure!(prompts == Some(3), "expected one prompt per opt-in, got {prompts:?}");
+
+    ui.window = panel;
+    ui.draw()?;
+    let denied_position = at("Brightness", 0.5)?;
+    ui.check("01-denied", [0.4, 0.3, 0.5], false)?;
     ui.permission(true)?;
-    ui.check("02-granted", [0.4, 0.3, 0.5], false, false)?;
+    ensure!(at("Brightness", 0.5)? == denied_position, "permission change shifted panel controls");
+    ui.check("02-granted", [0.4, 0.3, 0.5], false)?;
     ui.click("Brightness", 0.65)?;
-    ui.check("03-click", [0.65, 0.3, 0.5], false, false)?;
+    ui.check("03-click", [0.65, 0.3, 0.5], false)?;
     let start = at("Brightness", 0.65)?;
     let end = at("Brightness", 0.25)?;
     println!("drag brightness {start:?} -> {end:?}, release outside");
@@ -132,28 +161,24 @@ pub fn run(args: &[String]) -> Result<()> {
         ..Default::default()
     })?;
     ui.event(MouseMoveEvent { position: start, pressed_button: Some(MouseButton::Left), ..Default::default() })?;
-    ui.check("04-drag", [0.25, 0.3, 0.5], false, false)?;
+    ui.check("04-drag", [0.25, 0.3, 0.5], false)?;
     println!("scroll volume +40px");
     ui.event(ScrollEvent {
         position: at("Volume", 0.3)?,
         delta: ScrollDelta::Pixels(point(px(0.), px(40.))),
         ..Default::default()
     })?;
-    ui.check("05-scroll", [0.25, 0.4, 0.5], false, false)?;
+    ui.check("05-scroll", [0.25, 0.4, 0.5], false)?;
     ui.click("Expand", 0.5)?;
     // Settle the 180 ms fade and 220 ms chevron rotation before capturing.
     ui.cx.advance_clock(std::time::Duration::from_millis(250));
     ui.draw()?;
-    ui.check("06-expanded", [0.25, 0.4, 0.5], false, true)?;
+    ui.check("06-expanded", [0.25, 0.4, 0.5], true)?;
     ui.click("Contrast", 0.75)?;
-    ui.check("07-contrast", [0.25, 0.4, 0.75], false, true)?;
+    ui.check("07-contrast", [0.25, 0.4, 0.75], true)?;
     ui.click("Expand", 0.5)?;
     ui.permission(false)?;
-    ui.check("08-revoked", [0.25, 0.4, 0.75], true, false)?;
-    let settings = ui.cx.open_window(size(px(SETTINGS_WIDTH), px(SETTINGS_HEIGHT)), |window, cx| {
-        let view = cx.new(|cx| crate::ui::settings::SettingsView::new(ui.controller.clone(), window, cx));
-        cx.new(|cx| Root::new(view, window, cx))
-    })?;
+    ui.check("08-revoked", [0.25, 0.4, 0.75], false)?;
     ui.window = settings.into();
     for (label, granted) in [("09-settings-denied", false), ("10-settings-granted", true)] {
         ui.permission(granted)?;

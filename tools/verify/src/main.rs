@@ -60,17 +60,20 @@ fn ui(run: &Path, profile: &str) -> Result<()> {
 fn read_trust(report: &Value) -> Result<bool> {
     let trusted = report["local_trust"].as_bool().context("missing local trust")?;
     ensure!(report["fresh_trust"] == trusted, "inconsistent macOS trust readings");
-    ensure!(report["enabled"] == true, "media and volume keys disabled");
+    ensure!(report["enabled"].is_boolean(), "missing media key setting");
     Ok(trusted)
 }
 
 fn validate(report: &Value, trusted: bool, expected: Option<&str>) -> Result<&'static str> {
+    ensure!(report["allow"].is_null(), "unexpected permission banner in the panel");
     let state = if trusted { "granted" } else { "denied" };
-    let button = if trusted { Value::Null } else { Value::Bool(true) };
-    for field in ["allow", "grant_access"] {
-        ensure!(report.get(field) == Some(&button), "{field} missing, clipped or inconsistent with trust");
-    }
-    ensure!(report["listener"] == if trusted { "Active" } else { "NeedsAccess" }, "unexpected listener state");
+    let (listener, button) = match (report["enabled"] == true, trusted) {
+        (false, _) => ("Disabled", Value::Null),
+        (true, true) => ("Active", Value::Null),
+        (true, false) => ("NeedsAccess", Value::Bool(true)),
+    };
+    ensure!(report.get("grant_access") == Some(&button), "unexpected Settings permission control");
+    ensure!(report["listener"] == listener, "expected {listener} listener");
     if let Some(want) = expected {
         ensure!(want == state, "expected {want}, macOS reported {state}");
     }
@@ -144,7 +147,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn granted_requires_both_controls_to_be_absent_and_reported() {
+    fn granted_requires_settings_button_to_be_absent_and_reported() {
         let mut report = json!({"enabled":true,"local_trust":true,"fresh_trust":true,
             "allow":null,"grant_access":null,"listener":"Active"});
         assert!(validate(&report, read_trust(&report).unwrap(), Some("granted")).is_ok());
@@ -156,11 +159,23 @@ mod tests {
     }
 
     #[test]
-    fn denied_requires_visible_controls_and_consistent_trust() {
+    fn disabled_keys_need_no_listener_or_permission_button() {
+        let mut report = json!({"enabled":false, "local_trust":false, "fresh_trust":false,
+            "grant_access":null,"listener":"Disabled"});
+        assert!(validate(&report, read_trust(&report).unwrap(), None).is_ok());
+        report["grant_access"] = json!(true);
+        assert!(validate(&report, false, None).is_err());
+    }
+
+    #[test]
+    fn denied_requires_visible_settings_button_and_consistent_trust() {
         let mut report = json!({"enabled":true,"local_trust":false,"fresh_trust":false,
-            "allow":true,"grant_access":true,"listener":"NeedsAccess"});
+            "grant_access":true,"listener":"NeedsAccess"});
         assert!(validate(&report, read_trust(&report).unwrap(), Some("denied")).is_ok());
         assert!(validate(&report, read_trust(&report).unwrap(), Some("granted")).is_err());
+        report["allow"] = json!(true);
+        assert!(validate(&report, false, None).is_err());
+        report["allow"] = Value::Null;
         report["grant_access"] = json!(false);
         assert!(validate(&report, read_trust(&report).unwrap(), None).is_err());
         report["fresh_trust"] = json!(true);

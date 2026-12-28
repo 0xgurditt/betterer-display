@@ -1,9 +1,7 @@
 # Accessibility
 
-Open the panel or Settings with media controls enabled. The fixture starts denied. The harness simulates a grant, then revocation and another grant. Check that Allow disappears between 01 and 02 and returns in 08. In Settings, Grant Access should appear in 09 and disappear in 10. Settings opens directly.
+Frame 00 shows fresh Settings with both media key switches off. The fixture clicks each switch on and off, then enables both. Expect one simulated permission request each time the first switch turns on. Turning on the second switch should reuse the first request.
 
-The checks observe the layout of the permission rows. Inspect the actual button labels in the PNGs. This cannot establish whether a rebuilt app retains macOS trust. Never infer that from a simulated grant.
+Compare panel frames 01 (denied), 02 (granted) and 08 (revoked). The panel should contain no permission banner and the sliders should stay in place. Check Settings for Grant Access in 09 and its disappearance in 10. Inspect the labels and footer for clipping. The fixture simulates permissions and listener startup.
 
-The Settings checks also validate that the five media and keyboard switches and the permission button fit the actual window dimensions. Check the command-line footer visually.
-
-For live runs, compare local and fresh trust on both launches. With at least one media control enabled, expect Active and two null button fields when trusted, or NeedsAccess and two true fields when denied. False means a clipped or empty button. The diagnostic checks hidden window layout. It cannot prove visible pixels, physical key delivery, or trust across upgrades. Record which bundle was checked, since the installed app can have different trust.
+For live checks, compare fresh and local trust on both launches. With both switches off, expect Disabled and a null grant_access field. With either enabled, expect Active and null when trusted, or NeedsAccess and true when denied. False means the button is clipped or empty. Check panel screenshots separately. Record the tested bundle and report any gaps in physical key delivery or upgrade coverage.

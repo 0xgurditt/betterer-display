@@ -130,7 +130,7 @@ impl Render for SettingsView {
             .child(self.toggle(
                 "media-keys",
                 "Brightness keys control external displays",
-                "The brightness keys adjust the display under the mouse pointer.",
+                "Adjust the display under the pointer. Requires Accessibility.",
                 settings.media_keys,
                 |s, on| s.media_keys = on,
                 cx,
@@ -138,7 +138,7 @@ impl Render for SettingsView {
             .child(self.toggle(
                 "volume-keys",
                 "Volume keys control monitor speakers",
-                "Only for monitors that report DDC volume support.",
+                "Requires DDC volume support and Accessibility.",
                 settings.volume_keys,
                 |s, on| s.volume_keys = on,
                 cx,
@@ -171,7 +171,7 @@ impl Render for SettingsView {
                 let row = div();
                 let row = row.on_children_prepainted(|children, window, cx| {
                     if let Some(bounds) = children.get(1) {
-                        crate::live::observe_button(cx, window, *bounds, false);
+                        crate::live::observe_button(cx, window, *bounds);
                         #[cfg(feature = "verify-ui")]
                         crate::verify::record("Grant Access", *bounds);
                     }
