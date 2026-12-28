@@ -21,3 +21,9 @@ opt-level = 2
 
 [build-dependencies]
 cc = "1.12.0"
+
+[features]
+verify-ui = ["gpui_platform/test-support"]
+
+[workspace]
+members = ["tools/verify"]

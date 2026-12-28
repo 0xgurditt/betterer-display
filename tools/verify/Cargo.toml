@@ -1,0 +1,10 @@
+[package]
+name = "bd-verify"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+tempfile = "3"

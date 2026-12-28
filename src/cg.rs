@@ -38,8 +38,6 @@ unsafe extern "C" {
     fn CGMainDisplayID() -> u32;
     fn CGDisplayIsBuiltin(d: u32) -> u32;
     fn CGDisplayIsMain(d: u32) -> u32;
-    fn CGDisplayIsActive(d: u32) -> u32;
-    fn CGDisplayIsAsleep(d: u32) -> u32;
     fn CGDisplayMirrorsDisplay(d: u32) -> u32;
     fn CGDisplayBounds(d: u32) -> Rect;
     fn CGDisplayVendorNumber(d: u32) -> u32;
@@ -54,7 +52,6 @@ unsafe extern "C" {
     fn CGDisplayModeGetPixelHeight(m: ModePtr) -> usize;
     fn CGDisplayModeGetRefreshRate(m: ModePtr) -> f64;
     fn CGDisplayModeGetIOFlags(m: ModePtr) -> u32;
-    fn CGDisplayModeGetIODisplayModeID(m: ModePtr) -> i32;
     fn CGDisplayModeIsUsableForDesktopGUI(m: ModePtr) -> bool;
     fn CGDisplayModeRetain(m: ModePtr) -> ModePtr;
     fn CGDisplayModeRelease(m: ModePtr);
@@ -89,7 +86,6 @@ unsafe extern "C" {
 const CONFIGURE_FOR_SESSION: u32 = 1;
 const CONFIGURE_PERMANENTLY: u32 = 2;
 const MODE_NATIVE_FLAG: u32 = 0x0200_0000;
-const MODE_DEFAULT_FLAG: u32 = 0x0000_0004;
 
 /// A retained `CGDisplayModeRef`.
 pub struct ModeRef(ModePtr);
@@ -114,8 +110,6 @@ pub struct Mode {
     pub pixel_height: u32,
     pub refresh: f64,
     pub native: bool,
-    pub default: bool,
-    pub id: i32,
     pub raw: ModeRef,
 }
 
@@ -137,8 +131,6 @@ impl Mode {
                 pixel_height: CGDisplayModeGetPixelHeight(ptr) as u32,
                 refresh: CGDisplayModeGetRefreshRate(ptr),
                 native: flags & MODE_NATIVE_FLAG != 0,
-                default: flags & MODE_DEFAULT_FLAG != 0,
-                id: CGDisplayModeGetIODisplayModeID(ptr),
                 raw: ModeRef(ptr),
             }
         }
@@ -181,8 +173,6 @@ pub struct DisplayFacts {
     pub id: DisplayId,
     pub builtin: bool,
     pub main: bool,
-    pub active: bool,
-    pub asleep: bool,
     pub mirror_of: Option<DisplayId>,
     pub bounds: Rect,
     pub vendor: u32,
@@ -209,8 +199,6 @@ pub fn facts(id: DisplayId) -> DisplayFacts {
             id,
             builtin: CGDisplayIsBuiltin(id) != 0,
             main: CGDisplayIsMain(id) != 0,
-            active: CGDisplayIsActive(id) != 0,
-            asleep: CGDisplayIsAsleep(id) != 0,
             mirror_of: (mirror != 0).then_some(mirror),
             bounds: CGDisplayBounds(id),
             vendor: CGDisplayVendorNumber(id),

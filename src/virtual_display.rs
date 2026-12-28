@@ -10,7 +10,8 @@ pub const PRODUCT_STANDALONE: u32 = 0x0001;
 pub const PRODUCT_HIDPI: u32 = 0x0002;
 
 pub struct VirtualScreen {
-    pub handle: VirtualDisplayHandle,
+    // Retain the native display until this screen is dropped.
+    _handle: VirtualDisplayHandle,
     pub display_id: u32,
 }
 
@@ -30,10 +31,7 @@ pub fn mode_sizes(width: u32, height: u32, hidpi: bool) -> Vec<BdSize> {
     for scale in SCALES {
         let (base_w, base_h) = (even(width as f64 * scale), even(height as f64 * scale));
         for factor in factors {
-            let size = BdSize {
-                width: (base_w as f64 * factor) as u32,
-                height: (base_h as f64 * factor) as u32,
-            };
+            let size = BdSize { width: (base_w as f64 * factor) as u32, height: (base_h as f64 * factor) as u32 };
             if size.width >= 640 && !sizes.contains(&size) {
                 sizes.push(size);
             }
@@ -60,19 +58,11 @@ pub fn create(
     size_mm: (f64, f64),
 ) -> Option<VirtualScreen> {
     let factor = if hidpi { 2 } else { 1 };
-    let handle = VirtualDisplayHandle::create(
-        name,
-        width * factor,
-        height * factor,
-        size_mm,
-        VENDOR,
-        product,
-        serial,
-    )?;
+    let handle = VirtualDisplayHandle::create(name, width * factor, height * factor, size_mm, VENDOR, product, serial)?;
     let modes = mode_sizes(width, height, hidpi);
     if !handle.apply(&modes, refresh, hidpi) {
         return None;
     }
     let display_id = handle.display_id();
-    (display_id != 0).then_some(VirtualScreen { handle, display_id })
+    (display_id != 0).then_some(VirtualScreen { _handle: handle, display_id })
 }

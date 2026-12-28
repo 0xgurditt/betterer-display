@@ -101,10 +101,7 @@ fn path() -> PathBuf {
 
 impl Settings {
     pub fn load() -> Self {
-        std::fs::read(path())
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        std::fs::read(path()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
     }
 
     pub fn save(&self) {
@@ -121,5 +118,46 @@ impl Settings {
             }
             Err(err) => eprintln!("failed to serialize settings: {err}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_preserves_user_choices_and_defaults_missing_fields() {
+        let old = r#"{"media_keys":false,"hotkeys":false,"software_brightness":{"desk":0.4}}"#;
+        let settings: Settings = serde_json::from_str(old).unwrap();
+        assert!(!settings.media_keys && !settings.hotkeys);
+        assert_eq!(settings.software_brightness["desk"], 0.4);
+        assert!(settings.volume_keys);
+        assert_eq!(settings.next_virtual_id, 1);
+        assert!(!settings.show_presets);
+    }
+
+    #[test]
+    fn preset_mode_and_virtual_display_survive_round_trip() {
+        let json = r#"{
+            "presets":[{"name":"Work","displays":[{"key":"desk","name":"LG","main":true,
+                "brightness":0.0,"mode":{"width":1440,"height":900,"hidpi":true,"refresh":120}}]}],
+            "virtual_screens":[{"id":7,"name":"Side","width":800,"height":600,
+                "hidpi":false,"refresh":60.0,"enabled":true}],
+            "next_virtual_id":8
+        }"#;
+        let before: Settings = serde_json::from_str(json).unwrap();
+        let after: Settings = serde_json::from_slice(&serde_json::to_vec(&before).unwrap()).unwrap();
+        assert_eq!(after.presets, before.presets);
+        assert_eq!(after.virtual_screens, before.virtual_screens);
+        assert_eq!(after.next_virtual_id, 8);
+        assert_eq!(after.presets[0].displays[0].brightness, Some(0.0));
+    }
+
+    #[test]
+    fn unknown_fields_do_not_reset_saved_preferences() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"future":{"value":1},"volume_keys":false,"sync_builtin":true}"#).unwrap();
+        assert!(!settings.volume_keys);
+        assert!(settings.sync_builtin);
     }
 }

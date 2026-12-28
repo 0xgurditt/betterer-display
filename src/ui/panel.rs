@@ -6,10 +6,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, App, Context, DispatchPhase, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, ScrollWheelEvent,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, canvas, div, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder, px, radians, relative, rgb, size,
+    Animation, AnimationExt, App, Context, DispatchPhase, ElementId, Entity, FocusHandle, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
+    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, canvas, div,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder, px, radians, relative, rgb, size,
 };
 use gpui_component::{
     ActiveTheme, Icon, Sizable, StyledExt,
@@ -35,12 +35,43 @@ enum Control {
     Volume,
 }
 
+type SliderKey = (u32, Control);
+
+#[derive(Default)]
+struct SliderDrag(Cell<Option<SliderKey>>);
+
+impl SliderDrag {
+    fn begin(
+        &self,
+        key: SliderKey,
+        track: gpui::Bounds<gpui::Pixels>,
+        position: gpui::Point<gpui::Pixels>,
+    ) -> Option<f32> {
+        if !track.contains(&position) || track.size.width <= px(0.0) {
+            return None;
+        }
+        self.0.set(Some(key));
+        self.value(key, track, position.x)
+    }
+
+    fn value(&self, key: SliderKey, track: gpui::Bounds<gpui::Pixels>, x: gpui::Pixels) -> Option<f32> {
+        (self.0.get() == Some(key) && track.size.width > px(0.0))
+            .then(|| ((x - track.origin.x).as_f32() / track.size.width.as_f32()).clamp(0.0, 1.0))
+    }
+
+    fn release(&self, key: SliderKey) {
+        if self.0.get() == Some(key) {
+            self.0.set(None);
+        }
+    }
+}
+
 pub struct Panel {
     controller: Entity<Controller>,
     max_height: f32,
     focus: FocusHandle,
     /// Slider currently being dragged.
-    dragging: Rc<Cell<Option<(u32, Control)>>>,
+    dragging: Rc<SliderDrag>,
     /// Displays whose card shows the full list of options.
     expanded: HashSet<u32>,
     /// Installed color profiles, loaded the first time a card is expanded.
@@ -182,7 +213,7 @@ impl Panel {
             controller,
             max_height,
             focus,
-            dragging: Rc::new(Cell::new(None)),
+            dragging: Rc::default(),
             expanded: HashSet::new(),
             profiles: RefCell::new(None),
             _subscriptions: subscriptions,
@@ -339,7 +370,12 @@ impl Panel {
                 if m.native && !m.hidpi() {
                     label.push_str("  — native");
                 }
-                menu = b.check(menu, label, checked, with_controller(&self.controller, move |c, cx| c.set_mode(id, &mode, cx)));
+                menu = b.check(
+                    menu,
+                    label,
+                    checked,
+                    with_controller(&self.controller, move |c, cx| c.set_mode(id, &mode, cx)),
+                );
             }
         }
         b.show(menu, window, cx);
@@ -355,7 +391,8 @@ impl Panel {
         for m in rates {
             let checked = m.refresh_hz() == current.refresh_hz();
             let label = format!("{} Hz", m.refresh_hz());
-            menu = b.check(menu, label, checked, with_controller(&self.controller, move |c, cx| c.set_mode(id, &m, cx)));
+            menu =
+                b.check(menu, label, checked, with_controller(&self.controller, move |c, cx| c.set_mode(id, &m, cx)));
         }
         b.show(menu, window, cx);
     }
@@ -369,7 +406,12 @@ impl Panel {
         menu = menu.separator();
         for (value, name) in ddc::INPUT_SOURCES {
             let value = *value;
-            menu = b.check(menu, *name, current == Some(value), with_controller(&self.controller, move |c, cx| c.set_input(id, value, cx)));
+            menu = b.check(
+                menu,
+                *name,
+                current == Some(value),
+                with_controller(&self.controller, move |c, cx| c.set_input(id, value, cx)),
+            );
         }
         b.show(menu, window, cx);
     }
@@ -389,13 +431,21 @@ impl Panel {
         ];
         menu = b.disabled(menu, "HiDPI");
         for (w, h, ratio) in sizes {
-            menu = b.item(menu, format!("{w} × {h}   {ratio}"), with_controller(&self.controller, move |c, cx| c.add_virtual(w, h, true, cx)));
+            menu = b.item(
+                menu,
+                format!("{w} × {h}   {ratio}"),
+                with_controller(&self.controller, move |c, cx| c.add_virtual(w, h, true, cx)),
+            );
         }
         menu = menu.separator();
         menu = b.disabled(menu, "Standard");
         for (w, h, ratio) in sizes.iter().take(3) {
             let (w, h) = (*w, *h);
-            menu = b.item(menu, format!("{w} × {h}   {ratio}"), with_controller(&self.controller, move |c, cx| c.add_virtual(w, h, false, cx)));
+            menu = b.item(
+                menu,
+                format!("{w} × {h}   {ratio}"),
+                with_controller(&self.controller, move |c, cx| c.add_virtual(w, h, false, cx)),
+            );
         }
         b.show(menu, window, cx);
     }
@@ -403,11 +453,18 @@ impl Panel {
     // ----- Controls -------------------------------------------------------------
 
     /// A Control Center style capsule slider.
-    fn capsule_slider(&self, d: &DisplayState, control: Control, icon: IconName, value: f32, p: Palette) -> impl IntoElement {
+    fn capsule_slider(
+        &self,
+        d: &DisplayState,
+        control: Control,
+        icon: IconName,
+        value: f32,
+        p: Palette,
+    ) -> impl IntoElement {
         let id = d.id;
         let key = (id, control);
         let controller = self.controller.clone();
-        let apply: Rc<dyn Fn(f32, &mut App)> = Rc::new(move |v: f32, cx: &mut App| {
+        let apply = Rc::new(move |v: f32, cx: &mut App| {
             let v = v.clamp(0.0, 1.0);
             controller.update(cx, |c, cx| match control {
                 Control::Brightness => c.set_brightness(id, v, false, cx),
@@ -455,19 +512,19 @@ impl Panel {
                         canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
-                                let to_value = move |x: gpui::Pixels| {
-                                    ((x - bounds.origin.x).as_f32() / bounds.size.width.as_f32()).clamp(0.0, 1.0)
-                                };
+                                #[cfg(feature = "verify-ui")]
+                                if id == 0 {
+                                    crate::verify::record(&format!("{control:?}"), bounds);
+                                }
                                 {
                                     let dragging = dragging.clone();
                                     let apply = apply.clone();
                                     window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
                                         if phase == DispatchPhase::Bubble
                                             && e.button == MouseButton::Left
-                                            && bounds.contains(&e.position)
+                                            && let Some(v) = dragging.begin(key, bounds, e.position)
                                         {
-                                            dragging.set(Some(key));
-                                            apply(to_value(e.position.x), cx);
+                                            apply(v, cx);
                                         }
                                     });
                                 }
@@ -476,24 +533,24 @@ impl Panel {
                                     let apply = apply.clone();
                                     window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                                         if phase == DispatchPhase::Bubble
-                                            && dragging.get() == Some(key)
                                             && e.pressed_button == Some(MouseButton::Left)
+                                            && let Some(v) = dragging.value(key, bounds, e.position.x)
                                         {
-                                            apply(to_value(e.position.x), cx);
+                                            apply(v, cx);
                                         }
                                     });
                                 }
                                 {
                                     let dragging = dragging.clone();
                                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, _| {
-                                        if phase == DispatchPhase::Bubble && dragging.get() == Some(key) {
-                                            dragging.set(None);
+                                        if phase == DispatchPhase::Bubble {
+                                            dragging.release(key);
                                         }
                                     });
                                 }
                                 {
                                     let apply = apply.clone();
-                                    window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
+                                    window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
                                         if phase == DispatchPhase::Bubble && bounds.contains(&e.position) {
                                             let delta = e.delta.pixel_delta(px(16.0));
                                             let step = (delta.x.as_f32() + delta.y.as_f32()) / 400.0;
@@ -520,7 +577,12 @@ impl Panel {
     }
 
     /// A settings-style row: label on the left, value and chevrons on the right.
-    fn option_row(id: ElementId, label: &'static str, value: impl Into<SharedString>, p: Palette) -> gpui::Stateful<gpui::Div> {
+    fn option_row(
+        id: ElementId,
+        label: &'static str,
+        value: impl Into<SharedString>,
+        p: Palette,
+    ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
             .h_flex()
@@ -584,7 +646,14 @@ impl Panel {
             Animation::new(Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
             move |icon, delta| icon.rotate(radians(from + (to - from) * delta)),
         );
-        div()
+        let toggle = div();
+        #[cfg(feature = "verify-ui")]
+        let toggle = toggle.on_children_prepainted(|children, _, _| {
+            if let Some(bounds) = children.first() {
+                crate::verify::record("Expand", *bounds);
+            }
+        });
+        toggle
             .id(eid("expand", id))
             .h_flex()
             .justify_center()
@@ -613,7 +682,13 @@ impl Panel {
     }
 
     /// Everything that used to live in the ⋯ menu, shown inline.
-    fn more_options(&self, d: &DisplayState, all: Rc<Vec<DisplayState>>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn more_options(
+        &self,
+        d: &DisplayState,
+        all: Rc<Vec<DisplayState>>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let id = d.id;
         let controller = self.controller.clone();
         let mut more = div().v_flex().gap_2().pt_1().border_t_1().border_color(p.card_border);
@@ -624,7 +699,8 @@ impl Panel {
 
         let mut rows = div().v_flex().mx_neg_2();
         if d.kind != Kind::Virtual {
-            let value = d.color_profile.as_deref().map(|path| self.profile_name(path)).unwrap_or_else(|| "Default".into());
+            let value =
+                d.color_profile.as_deref().map(|path| self.profile_name(path)).unwrap_or_else(|| "Default".into());
             let profile_display = d.clone();
             rows = rows.child(
                 Self::option_row(eid("profile", id), "Color profile", value, p)
@@ -634,10 +710,10 @@ impl Panel {
         if let Some(rotation) = d.rotation {
             let label = if rotation == 0 { "Standard".to_string() } else { format!("{rotation}°") };
             let rotation_display = d.clone();
-            rows = rows.child(
-                Self::option_row(eid("rotation", id), "Rotation", label, p)
-                    .on_click(cx.listener(move |this, _, window, cx| this.rotation_menu(&rotation_display, window, cx))),
-            );
+            rows =
+                rows.child(Self::option_row(eid("rotation", id), "Rotation", label, p).on_click(
+                    cx.listener(move |this, _, window, cx| this.rotation_menu(&rotation_display, window, cx)),
+                ));
         }
         if (d.kind != Kind::Virtual || d.virtual_config.is_some()) && all.len() > 1 {
             let label = d
@@ -648,11 +724,9 @@ impl Panel {
                 .unwrap_or_else(|| "Off".into());
             let mirror_display = d.clone();
             let mirror_all = all.clone();
-            rows = rows.child(
-                Self::option_row(eid("mirror", id), "Mirroring", label, p).on_click(
-                    cx.listener(move |this, _, window, cx| this.mirror_menu(&mirror_display, &mirror_all, window, cx)),
-                ),
-            );
+            rows = rows.child(Self::option_row(eid("mirror", id), "Mirroring", label, p).on_click(
+                cx.listener(move |this, _, window, cx| this.mirror_menu(&mirror_display, &mirror_all, window, cx)),
+            ));
         }
         if let Some(hdr) = d.hdr {
             let c = controller.clone();
@@ -716,7 +790,13 @@ impl Panel {
         )
     }
 
-    fn display_card(&self, d: &DisplayState, all: Rc<Vec<DisplayState>>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn display_card(
+        &self,
+        d: &DisplayState,
+        all: Rc<Vec<DisplayState>>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let icon = match d.kind {
             Kind::Builtin => IconName::Laptop,
             Kind::External => IconName::Monitor,
@@ -744,19 +824,16 @@ impl Panel {
                     .flex_1()
                     .min_w_0()
                     .child(div().text_sm().font_semibold().truncate().child(d.name.clone()))
-                    .child(div().text_xs().text_color(p.muted).truncate().child(mirror_note.unwrap_or_else(|| d.subtitle()))),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .truncate()
+                            .child(mirror_note.unwrap_or_else(|| d.subtitle())),
+                    ),
             )
             .when(d.hidpi_helper.is_some(), |el| {
-                el.child(
-                    div()
-                        .text_xs()
-                        .font_medium()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_full()
-                        .bg(p.track)
-                        .child("HiDPI"),
-                )
+                el.child(div().text_xs().font_medium().px_2().py_0p5().rounded_full().bg(p.track).child("HiDPI"))
             });
 
         let mut sliders = div().v_flex().gap_2();
@@ -845,35 +922,22 @@ impl Panel {
     }
 
     fn list_card(p: Palette) -> gpui::Div {
-        div()
-            .v_flex()
-            .p_1()
-            .rounded(px(14.0))
-            .border_1()
-            .border_color(p.card_border)
-            .bg(p.card)
+        div().v_flex().p_1().rounded(px(14.0)).border_1().border_color(p.card_border).bg(p.card)
     }
 
     fn list_row(id: ElementId, p: Palette) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .h_flex()
-            .items_center()
-            .gap_2p5()
-            .px_2()
-            .py_1p5()
-            .rounded(px(10.0))
-            .hover(move |s| s.bg(p.hover))
+        div().id(id).h_flex().items_center().gap_2p5().px_2().py_1p5().rounded(px(10.0)).hover(move |s| s.bg(p.hover))
     }
 }
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::live::rendered(cx, true);
         let p = Palette::new(cx);
         let (displays, settings, keys_blocked, disabled, virtual_configs) = {
             let c = self.controller.read(cx);
             let displays: Vec<DisplayState> = c.displays.iter().filter(|d| !d.hidden).cloned().collect();
-            let blocked = c.media_keys == crate::media_keys::MediaKeys::NeedsAccess;
+            let blocked = c.media_keys.needs_access();
             let virtuals: Vec<(crate::settings::VirtualConfig, bool)> =
                 c.settings.virtual_screens.iter().map(|v| (v.clone(), c.virtual_running(v.id))).collect();
             (displays, c.settings.clone(), blocked, c.settings.disabled.clone(), virtuals)
@@ -888,14 +952,12 @@ impl Render for Panel {
             .px_1()
             .child(badge(IconName::Sun, (0xF59E0B, 0xEC4899), 28.0))
             .child(
-                div()
-                    .v_flex()
-                    .flex_1()
-                    .child(div().text_sm().font_semibold().child("BettererDisplay"))
-                    .child(div().text_xs().text_color(p.muted).child(format!(
-                        "{count} display{}",
-                        if count == 1 { "" } else { "s" }
-                    ))),
+                div().v_flex().flex_1().child(div().text_sm().font_semibold().child("BettererDisplay")).child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(format!("{count} display{}", if count == 1 { "" } else { "s" })),
+                ),
             )
             .child(
                 Button::new("settings")
@@ -910,37 +972,42 @@ impl Render for Panel {
 
         if keys_blocked {
             let controller = self.controller.clone();
-            content = content.child(
-                div()
-                    .h_flex()
-                    .gap_2p5()
-                    .items_center()
-                    .p_2p5()
-                    .rounded(px(14.0))
-                    .bg(linear_gradient(
-                        135.0,
-                        linear_color_stop(rgb(0x8B5CF6).opacity(0.25), 0.0),
-                        linear_color_stop(rgb(0xEC4899).opacity(0.18), 1.0),
-                    ))
-                    .border_1()
-                    .border_color(p.card_border)
-                    .child(Icon::new(IconName::Keyboard).small().text_color(p.fg))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .child("Enable BettererDisplay in Accessibility settings to use brightness or volume keys."),
-                    )
-                    .child(
-                        Button::new("grant-ax")
-                            .primary()
-                            .small()
-                            .rounded(px(999.0))
-                            .label("Allow")
-                            .on_click(move |_, _, cx| controller.update(cx, |c, cx| c.request_accessibility(cx))),
-                    ),
-            );
+            let banner = div();
+            let banner = banner.on_children_prepainted(|children, window, cx| {
+                if let Some(bounds) = children.get(2) {
+                    crate::live::observe_button(cx, window, *bounds, true);
+                    #[cfg(feature = "verify-ui")]
+                    crate::verify::record("Allow", *bounds);
+                }
+            });
+            content =
+                content.child(
+                    banner
+                        .h_flex()
+                        .gap_2p5()
+                        .items_center()
+                        .p_2p5()
+                        .rounded(px(14.0))
+                        .bg(linear_gradient(
+                            135.0,
+                            linear_color_stop(rgb(0x8B5CF6).opacity(0.25), 0.0),
+                            linear_color_stop(rgb(0xEC4899).opacity(0.18), 1.0),
+                        ))
+                        .border_1()
+                        .border_color(p.card_border)
+                        .child(Icon::new(IconName::Keyboard).small().text_color(p.fg))
+                        .child(div().flex_1().min_w_0().text_xs().child(
+                            "Enable BettererDisplay in Accessibility settings to use brightness or volume keys.",
+                        ))
+                        .child(
+                            Button::new("grant-ax")
+                                .primary()
+                                .small()
+                                .rounded(px(999.0))
+                                .label("Allow")
+                                .on_click(move |_, _, cx| controller.update(cx, |c, cx| c.request_accessibility(cx))),
+                        ),
+                );
         }
 
         for d in &displays {
@@ -993,31 +1060,34 @@ impl Render for Panel {
                 let id = config.id;
                 let toggle = self.controller.clone();
                 let remove = self.controller.clone();
-                list = list.child(
-                    Self::list_row(eid("virtual", id), p)
-                        .child(badge(IconName::Layers, badge_colors(Kind::Virtual), 24.0))
-                        .child(
-                            div()
-                                .v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_sm().truncate().child(config.name.clone()))
-                                .child(div().text_xs().text_color(p.muted).child(if config.hidpi { "HiDPI" } else { "Standard" })),
-                        )
-                        .child(
-                            Button::new(eid("virtual-rm", id))
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Trash)
-                                .tooltip("Remove")
-                                .on_click(move |_, _, cx| remove.update(cx, |c, cx| c.remove_virtual(id, cx))),
-                        )
-                        .child(
-                            Switch::new(eid("virtual-on", id))
-                                .checked(running)
-                                .on_click(move |on, _, cx| toggle.update(cx, |c, cx| c.set_virtual_enabled(id, *on, cx))),
-                        ),
-                );
+                list =
+                    list.child(
+                        Self::list_row(eid("virtual", id), p)
+                            .child(badge(IconName::Layers, badge_colors(Kind::Virtual), 24.0))
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_sm().truncate().child(config.name.clone()))
+                                    .child(div().text_xs().text_color(p.muted).child(if config.hidpi {
+                                        "HiDPI"
+                                    } else {
+                                        "Standard"
+                                    })),
+                            )
+                            .child(
+                                Button::new(eid("virtual-rm", id))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Trash)
+                                    .tooltip("Remove")
+                                    .on_click(move |_, _, cx| remove.update(cx, |c, cx| c.remove_virtual(id, cx))),
+                            )
+                            .child(Switch::new(eid("virtual-on", id)).checked(running).on_click(move |on, _, cx| {
+                                toggle.update(cx, |c, cx| c.set_virtual_enabled(id, *on, cx))
+                            })),
+                    );
             }
             content = content.child(list);
         }
@@ -1082,7 +1152,9 @@ impl Render for Panel {
                     "Enable virtual screens",
                     settings.show_virtual_screens,
                     p,
-                    move |on, cx| virtual_toggle.update(cx, |c, cx| c.update_settings(|s| s.show_virtual_screens = on, cx)),
+                    move |on, cx| {
+                        virtual_toggle.update(cx, |c, cx| c.update_settings(|s| s.show_virtual_screens = on, cx))
+                    },
                 ))
                 .child(Self::section_toggle(
                     "show-presets",
@@ -1139,5 +1211,51 @@ impl Render for Panel {
             .text_color(p.fg)
             .overflow_y_scroll()
             .child(content)
+    }
+}
+
+#[cfg(test)]
+mod slider_tests {
+    use super::*;
+    use gpui::{Bounds, Pixels, point};
+
+    const BRIGHTNESS: SliderKey = (1, Control::Brightness);
+
+    fn track() -> Bounds<Pixels> {
+        Bounds::new(point(px(40.), px(20.)), size(px(200.), px(SLIDER_HEIGHT)))
+    }
+
+    #[test]
+    fn click_uses_offset_and_width_of_actual_track() {
+        let drag = SliderDrag::default();
+        assert_eq!(drag.begin(BRIGHTNESS, track(), point(px(90.), px(32.))), Some(0.25));
+    }
+
+    #[test]
+    fn clicking_outside_does_not_capture_a_later_move() {
+        let drag = SliderDrag::default();
+        assert_eq!(drag.begin(BRIGHTNESS, track(), point(px(80.), px(19.))), None);
+        assert_eq!(drag.value(BRIGHTNESS, track(), px(80.)), None);
+    }
+
+    #[test]
+    fn drag_reaches_both_limits_and_stops_after_release_outside() {
+        let drag = SliderDrag::default();
+        drag.begin(BRIGHTNESS, track(), point(px(100.), px(32.)));
+        assert_eq!(drag.value(BRIGHTNESS, track(), px(-30.)), Some(0.));
+        assert_eq!(drag.value(BRIGHTNESS, track(), px(300.)), Some(1.));
+        drag.release(BRIGHTNESS);
+        assert_eq!(drag.value(BRIGHTNESS, track(), px(140.)), None);
+    }
+
+    #[test]
+    fn dragging_cannot_change_another_monitor_or_control() {
+        let drag = SliderDrag::default();
+        drag.begin(BRIGHTNESS, track(), point(px(100.), px(32.)));
+        for other in [(2, Control::Brightness), (1, Control::Contrast), (1, Control::Volume)] {
+            assert_eq!(drag.value(other, track(), px(140.)), None);
+            drag.release(other);
+        }
+        assert_eq!(drag.value(BRIGHTNESS, track(), px(140.)), Some(0.5));
     }
 }

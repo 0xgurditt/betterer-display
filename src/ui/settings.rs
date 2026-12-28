@@ -13,6 +13,9 @@ use crate::controller::Controller;
 use crate::media_keys::MediaKeys;
 use crate::settings::Settings;
 
+pub const SETTINGS_WIDTH: f32 = 480.;
+pub const SETTINGS_HEIGHT: f32 = 620.;
+
 pub struct SettingsView {
     controller: Entity<Controller>,
     _subscription: Subscription,
@@ -35,15 +38,23 @@ impl SettingsView {
         cx: &App,
     ) -> impl IntoElement {
         let controller = self.controller.clone();
-        div()
+        let toggle = div();
+        #[cfg(feature = "verify-ui")]
+        let toggle = toggle.on_children_prepainted(move |children, _, _| {
+            if let Some(bounds) = children.get(1) {
+                crate::verify::record(id, *bounds);
+            }
+        });
+        toggle
             .h_flex()
             .items_start()
             .gap_3()
-            .py_2()
+            .py_1()
             .child(
                 div()
                     .v_flex()
                     .flex_1()
+                    .min_w_0()
                     .gap_0p5()
                     .child(div().text_sm().font_medium().child(title))
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(description)),
@@ -57,6 +68,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::live::rendered(cx, false);
         let theme = cx.theme().clone();
         let (settings, media_keys, login_item) = {
             let c = self.controller.read(cx);
@@ -83,17 +95,24 @@ impl Render for SettingsView {
             .pb_5()
             .pt_10()
             .child(div().text_lg().font_semibold().child("BettererDisplay"))
-            .child(div().text_xs().text_color(theme.muted_foreground).pb_2().child(format!("Version {}", env!("CARGO_PKG_VERSION"))))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .pb_2()
+                    .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+            )
             .child(
                 div()
                     .h_flex()
                     .items_start()
                     .gap_3()
-                    .py_2()
+                    .py_1()
                     .child(
                         div()
                             .v_flex()
                             .flex_1()
+                            .min_w_0()
                             .gap_0p5()
                             .child(div().text_sm().font_medium().child("Launch at login"))
                             .child(
@@ -135,7 +154,7 @@ impl Render for SettingsView {
             .child(self.toggle(
                 "sync",
                 "Sync with built-in display",
-                "External displays follow the MacBook's brightness, including auto-brightness.",
+                "Match external displays to the built-in display’s brightness.",
                 settings.sync_builtin,
                 |s, on| s.sync_builtin = on,
                 cx,
@@ -143,23 +162,30 @@ impl Render for SettingsView {
             .child(self.toggle(
                 "hotkeys",
                 "Keyboard shortcuts",
-                "⌃⌥⌘↑ / ⌃⌥⌘↓ brightness of the display under the pointer, ⌃⌥⌘1–9 apply presets.",
+                "⌃⌥⌘↑/↓ adjusts brightness. ⌃⌥⌘1–9 applies presets.",
                 settings.hotkeys,
                 |s, on| s.hotkeys = on,
                 cx,
             ))
             .when_some(ax_status, |el, ax_status| {
+                let row = div();
+                let row = row.on_children_prepainted(|children, window, cx| {
+                    if let Some(bounds) = children.get(1) {
+                        crate::live::observe_button(cx, window, *bounds, false);
+                        #[cfg(feature = "verify-ui")]
+                        crate::verify::record("Grant Access", *bounds);
+                    }
+                });
                 el.child(
-                    div()
-                        .h_flex()
+                    row.h_flex()
                         .items_center()
                         .gap_3()
                         .mt_2()
                         .p_3()
                         .rounded_lg()
                         .bg(theme.foreground.opacity(0.06))
-                        .child(div().flex_1().text_xs().child(ax_status))
-                        .when(media_keys == MediaKeys::NeedsAccess, |el| {
+                        .child(div().flex_1().min_w_0().text_xs().child(ax_status))
+                        .when(media_keys.needs_access(), |el| {
                             el.child(Button::new("ax").primary().label("Grant Access").on_click(move |_, _, cx| {
                                 ax_controller.update(cx, |c, cx| c.request_accessibility(cx));
                             }))
