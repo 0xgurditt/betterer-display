@@ -934,13 +934,12 @@ impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::live::rendered(cx, true);
         let p = Palette::new(cx);
-        let (displays, settings, keys_blocked, disabled, virtual_configs) = {
+        let (displays, settings, disabled, virtual_configs) = {
             let c = self.controller.read(cx);
             let displays: Vec<DisplayState> = c.displays.iter().filter(|d| !d.hidden).cloned().collect();
-            let blocked = c.media_keys.needs_access();
             let virtuals: Vec<(crate::settings::VirtualConfig, bool)> =
                 c.settings.virtual_screens.iter().map(|v| (v.clone(), c.virtual_running(v.id))).collect();
-            (displays, c.settings.clone(), blocked, c.settings.disabled.clone(), virtuals)
+            (displays, c.settings.clone(), c.settings.disabled.clone(), virtuals)
         };
         let all = Rc::new(displays.clone());
         let count = displays.len();
@@ -969,46 +968,6 @@ impl Render for Panel {
             );
 
         let mut content = div().v_flex().w(px(PANEL_WIDTH)).gap_2p5().p_3().relative().child(header);
-
-        if keys_blocked {
-            let controller = self.controller.clone();
-            let banner = div();
-            let banner = banner.on_children_prepainted(|children, window, cx| {
-                if let Some(bounds) = children.get(2) {
-                    crate::live::observe_button(cx, window, *bounds, true);
-                    #[cfg(feature = "verify-ui")]
-                    crate::verify::record("Allow", *bounds);
-                }
-            });
-            content =
-                content.child(
-                    banner
-                        .h_flex()
-                        .gap_2p5()
-                        .items_center()
-                        .p_2p5()
-                        .rounded(px(14.0))
-                        .bg(linear_gradient(
-                            135.0,
-                            linear_color_stop(rgb(0x8B5CF6).opacity(0.25), 0.0),
-                            linear_color_stop(rgb(0xEC4899).opacity(0.18), 1.0),
-                        ))
-                        .border_1()
-                        .border_color(p.card_border)
-                        .child(Icon::new(IconName::Keyboard).small().text_color(p.fg))
-                        .child(div().flex_1().min_w_0().text_xs().child(
-                            "Enable BettererDisplay in Accessibility settings to use brightness or volume keys.",
-                        ))
-                        .child(
-                            Button::new("grant-ax")
-                                .primary()
-                                .small()
-                                .rounded(px(999.0))
-                                .label("Allow")
-                                .on_click(move |_, _, cx| controller.update(cx, |c, cx| c.request_accessibility(cx))),
-                        ),
-                );
-        }
 
         for d in &displays {
             content = content.child(self.display_card(d, all.clone(), p, cx));

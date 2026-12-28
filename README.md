@@ -14,7 +14,7 @@
 
 BettererDisplay lives in your menu bar and lets you control your monitors the way macOS doesn't:
 
-- **Hardware brightness, contrast and volume** for external monitors over DDC/CI, with your keyboard's brightness and volume keys.
+- **Hardware brightness, contrast and volume** for external monitors over DDC/CI. Enable optional brightness and volume keys in Settings to use keyboard controls. These require Accessibility access.
 - **HiDPI on non-Retina monitors**, plus every resolution and refresh rate, mirroring, rotation and HDR.
 - **Virtual displays** and **Picture in Picture**.
 - **Input switching**, monitor sleep, and disconnecting a display without unplugging it.

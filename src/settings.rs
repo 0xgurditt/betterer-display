@@ -77,8 +77,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            media_keys: true,
-            volume_keys: true,
+            media_keys: false,
+            volume_keys: false,
             keys_all_displays: false,
             sync_builtin: false,
             hotkeys: true,
@@ -100,6 +100,10 @@ fn path() -> PathBuf {
 }
 
 impl Settings {
+    pub fn media_keys_enabled(&self) -> bool {
+        self.media_keys || self.volume_keys
+    }
+
     pub fn load() -> Self {
         std::fs::read(path()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
     }
@@ -126,12 +130,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn media_keys_require_opt_in_and_keep_saved_choices() {
+        let fresh = Settings::default();
+        assert!(!fresh.media_keys && !fresh.volume_keys);
+        assert!(fresh.hotkeys);
+        let saved: Settings = serde_json::from_str(r#"{"media_keys":true,"volume_keys":false}"#).unwrap();
+        assert!(saved.media_keys && !saved.volume_keys);
+    }
+
+    #[test]
     fn upgrade_preserves_user_choices_and_defaults_missing_fields() {
         let old = r#"{"media_keys":false,"hotkeys":false,"software_brightness":{"desk":0.4}}"#;
         let settings: Settings = serde_json::from_str(old).unwrap();
         assert!(!settings.media_keys && !settings.hotkeys);
         assert_eq!(settings.software_brightness["desk"], 0.4);
-        assert!(settings.volume_keys);
+        assert!(!settings.volume_keys);
         assert_eq!(settings.next_virtual_id, 1);
         assert!(!settings.show_presets);
     }

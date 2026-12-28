@@ -60,7 +60,7 @@ verify() {
   fi
   cargo run --locked --release -q -p bd-verify -- ui "$run" "$profile"
   if [[ $profile == dev ]]; then
-    for n in 01 02 03 04 05 06 07 08 09 10; do
+    for n in 00 01 02 03 04 05 06 07 08 09 10; do
       test -s "$run/frames/$n-"*.png
     done
   fi

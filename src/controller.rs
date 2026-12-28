@@ -215,6 +215,8 @@ pub struct Controller {
     pub settings: Settings,
     pub media_keys: MediaKeys,
     accessibility: bool,
+    #[cfg(feature = "verify-ui")]
+    pub simulated_prompts: Option<usize>,
     pub login_item: bool,
     workers: HashMap<u32, (u64, ddc::Worker)>,
     virtuals: HashMap<u32, VirtualScreen>,
@@ -240,6 +242,8 @@ impl Controller {
             settings,
             media_keys: MediaKeys::Disabled,
             accessibility,
+            #[cfg(feature = "verify-ui")]
+            simulated_prompts: None,
             login_item,
             workers: HashMap::new(),
             virtuals: HashMap::new(),
@@ -262,7 +266,7 @@ impl Controller {
         display.volume = Some(0.3);
         display.contrast = Some(0.5);
         c.displays.push(display);
-        c.media_keys = MediaKeys::NeedsAccess;
+        c.simulated_prompts = Some(0);
         c
     }
 
@@ -294,7 +298,8 @@ impl Controller {
         let online = cg::online_displays();
         settings.disabled.retain(|d| !online.contains(&d.id));
 
-        let mut controller = Self::empty(settings, ffi::accessibility_trusted(false), ffi::login_item_enabled());
+        let trusted = settings.media_keys_enabled() && ffi::accessibility_trusted(false);
+        let mut controller = Self::empty(settings, trusted, ffi::login_item_enabled());
 
         for config in controller.settings.virtual_screens.clone() {
             if config.enabled {
@@ -307,13 +312,19 @@ impl Controller {
         controller._tick = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(700)).await;
-                let local = ffi::accessibility_trusted(false);
-                let fresh = if poll.needs_fresh_read(ffi::privacy_changed()) {
-                    cx.background_executor().spawn(async { crate::media_keys::fresh_access() }).await
+                let Ok(enabled) = this.read_with(cx, |c, _| c.settings.media_keys_enabled()) else { break };
+                let permission = if enabled {
+                    let local = ffi::accessibility_trusted(false);
+                    let fresh = if poll.needs_fresh_read(ffi::privacy_changed()) {
+                        cx.background_executor().spawn(async { crate::media_keys::fresh_access() }).await
+                    } else {
+                        None
+                    };
+                    poll.resolve(local, fresh)
                 } else {
+                    poll = PermissionPoll::new(false);
                     None
                 };
-                let permission = poll.resolve(local, fresh);
                 if this.update(cx, |c, cx| c.tick(permission, cx)).is_err() {
                     break;
                 }
@@ -1011,16 +1022,42 @@ impl Controller {
     // ----- Settings ----------------------------------------------------------
 
     pub fn update_settings(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        let was_enabled = self.settings.media_keys_enabled();
         f(&mut self.settings);
+        let enabled = self.settings.media_keys_enabled();
+        let opted_in = enabled && !was_enabled;
+        #[cfg(feature = "verify-ui")]
+        if let Some(prompts) = &mut self.simulated_prompts {
+            if opted_in && !self.accessibility {
+                *prompts += 1;
+            }
+            self.refresh_media_keys();
+            cx.notify();
+            return;
+        }
+        if opted_in {
+            // macOS only prompts when access is missing. Settings provides a retry after denial.
+            self.accessibility = ffi::accessibility_trusted(true);
+        }
         self.apply_input_settings();
         self.update_key_routing();
         self.save(cx);
         cx.notify();
     }
 
+    #[cfg(feature = "verify-ui")]
+    pub fn simulate_access(&mut self, trusted: bool) {
+        self.accessibility = trusted;
+        self.refresh_media_keys();
+    }
+
     fn refresh_media_keys(&mut self) -> bool {
+        #[cfg(feature = "verify-ui")]
+        if self.simulated_prompts.is_some() {
+            return self.media_keys.refresh(self.settings.media_keys_enabled(), self.accessibility, || true, || {});
+        }
         self.media_keys.refresh(
-            self.settings.media_keys || self.settings.volume_keys,
+            self.settings.media_keys_enabled(),
             self.accessibility,
             || ffi::start_media_keys(events::key_callback),
             ffi::stop_media_keys,
