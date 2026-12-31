@@ -16,7 +16,7 @@ fi
 
 cargo build --release
 
-APP=build/BettererDisplay.app
+APP="${BD_BUILD_DIR:-build}/BettererDisplay.app"
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

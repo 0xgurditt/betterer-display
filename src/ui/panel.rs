@@ -23,7 +23,7 @@ use crate::app::{self, Command, RunCommand, Shell};
 use crate::controller::{BrightnessSource, Controller, DisplayState, Kind};
 use crate::ddc;
 use crate::ffi;
-use crate::updates::{self, Status as UpdateStatus};
+use crate::updates::{self, Action as UpdateAction, Status as UpdateStatus};
 
 pub const PANEL_WIDTH: f32 = 360.0;
 const CORNER_RADIUS: f64 = 18.0;
@@ -1142,17 +1142,36 @@ impl Render for Panel {
         let virtual_toggle = self.controller.clone();
         let presets_toggle = self.controller.clone();
         let update_status = cx.try_global::<UpdateStatus>().unwrap_or(&UpdateStatus::Unavailable);
-        let (message, update_button) = match update_status {
+        let (message, action) = match update_status {
             UpdateStatus::Unavailable => (None, None),
-            UpdateStatus::Idle => (None, Some(false)),
+            UpdateStatus::Idle => (None, Some(UpdateAction::Check)),
             UpdateStatus::Checking => (Some("Checking for updates…".into()), None),
-            UpdateStatus::Current => (Some("No update available".into()), Some(false)),
-            UpdateStatus::Available(version) => (Some(format!("Version {version} available")), Some(true)),
+            UpdateStatus::Current => (Some("No update available".into()), Some(UpdateAction::Check)),
+            UpdateStatus::Available(version) => {
+                (Some(format!("Version {version} available")), Some(UpdateAction::Install))
+            }
             UpdateStatus::Downloading => (Some("Downloading update…".into()), None),
             UpdateStatus::Installing => (Some("Installing and restarting…".into()), None),
-            UpdateStatus::CheckFailed => (Some("Couldn’t check for updates".into()), Some(false)),
-            UpdateStatus::InstallFailed(version) => (Some(format!("Couldn’t install {version}")), Some(true)),
+            UpdateStatus::CheckFailed => (Some("Couldn’t check for updates".into()), Some(UpdateAction::Check)),
+            UpdateStatus::InstallFailed(version) => {
+                (Some(format!("Couldn’t install {version}")), Some(UpdateAction::Install))
+            }
         };
+        let version = format!("v{}", updates::installed_version());
+        let details = div();
+        #[cfg(feature = "verify-ui")]
+        let details = details.on_children_prepainted({
+            let version = version.clone();
+            let message = message.clone();
+            move |children, _, _| {
+                if let Some(bounds) = children.first() {
+                    crate::verify::record(&version, *bounds);
+                }
+                if let (Some(message), Some(bounds)) = (&message, children.get(1)) {
+                    crate::verify::record(message, *bounds);
+                }
+            }
+        });
         let update_row = div()
             .h_flex()
             .items_center()
@@ -1160,28 +1179,27 @@ impl Render for Panel {
             .gap_2()
             .px_1()
             .child(
-                div()
+                details
                     .v_flex()
                     .min_w_0()
                     .text_xs()
                     .text_color(p.muted)
-                    .child(format!("v{}", updates::installed_version()))
-                    .children(message),
+                    .child(div().child(version))
+                    .children(message.map(|text| div().child(text))),
             )
-            .children(update_button.map(|install| {
-                if install {
-                    Button::new("install-update")
-                        .small()
-                        .primary()
-                        .label("Update & Restart")
-                        .on_click(|_, _, _| updates::install())
-                } else {
-                    Button::new("check-updates")
-                        .small()
-                        .ghost()
-                        .label("Check for Updates")
-                        .on_click(|_, _, _| updates::check())
-                }
+            .children(action.map(|action| {
+                let (button, label) = match action {
+                    UpdateAction::Install => (Button::new("install-update").primary(), "Update & Restart"),
+                    UpdateAction::Check => (Button::new("check-updates").ghost(), "Check for Updates"),
+                };
+                let control = div();
+                #[cfg(feature = "verify-ui")]
+                let control = control.on_children_prepainted(move |children, _, _| {
+                    if let Some(bounds) = children.first() {
+                        crate::verify::record(label, *bounds);
+                    }
+                });
+                control.child(button.small().label(label).on_click(move |_, _, _| action.run()))
             }));
 
         content = content.child(

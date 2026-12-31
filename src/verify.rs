@@ -5,6 +5,7 @@ use crate::ui::settings::{SETTINGS_HEIGHT, SETTINGS_WIDTH};
 use crate::{
     controller::Controller,
     ui::panel::{PANEL_WIDTH, Panel},
+    updates::{Action as UpdateAction, Status as UpdateStatus},
 };
 use anyhow::{Context, Result, ensure};
 use gpui::{
@@ -17,10 +18,22 @@ use gpui_component::Root;
 // VisualTestContext's debug_bounds, and fixed coordinates break as rows move.
 thread_local! {
     static CONTROLS: RefCell<BTreeMap<String, Bounds<Pixels>>> = RefCell::default();
+    static UPDATE_ACTIONS: RefCell<Option<Vec<UpdateAction>>> = const { RefCell::new(None) };
 }
 
 pub fn record(name: &str, bounds: Bounds<Pixels>) {
     CONTROLS.with_borrow_mut(|controls| controls.insert(name.to_owned(), bounds));
+}
+
+pub fn record_update_action(action: UpdateAction) -> bool {
+    UPDATE_ACTIONS.with_borrow_mut(|capture| {
+        if let Some(actions) = capture {
+            actions.push(action);
+            true
+        } else {
+            false
+        }
+    })
 }
 
 fn find(name: &str) -> Option<Bounds<Pixels>> {
@@ -95,6 +108,53 @@ impl Journey<'_> {
         });
         self.draw()
     }
+
+    fn updates(&mut self) -> Result<()> {
+        use UpdateAction::{Check, Install};
+        use UpdateStatus::*;
+
+        let available_version = "9.0.0";
+        let cases = [
+            ("unavailable", Unavailable, None, None),
+            ("idle", Idle, None, Some(Check)),
+            ("checking", Checking, Some("Checking for updates…"), None),
+            ("current", Current, Some("No update available"), Some(Check)),
+            (
+                "12-update-available",
+                Available(available_version.into()),
+                Some("Version 9.0.0 available"),
+                Some(Install),
+            ),
+            ("downloading", Downloading, Some("Downloading update…"), None),
+            ("installing", Installing, Some("Installing and restarting…"), None),
+            ("13-update-check-failed", CheckFailed, Some("Couldn’t check for updates"), Some(Check)),
+            ("install-failed", InstallFailed(available_version.into()), Some("Couldn’t install 9.0.0"), Some(Install)),
+        ];
+        let installed_version = format!("v{}", env!("CARGO_PKG_VERSION"));
+        for (name, status, message, action) in cases {
+            self.cx.update(|cx| cx.set_global(status));
+            self.draw()?;
+            println!("updater {name}: expected action {action:?}");
+            at(&installed_version, 0.5).with_context(|| format!("{name}: installed version"))?;
+            if let Some(message) = message {
+                at(message, 0.5).with_context(|| format!("{name}: update message"))?;
+            }
+            for (button, label) in [(Check, "Check for Updates"), (Install, "Update & Restart")] {
+                ensure!(find(label).is_some() == (action == Some(button)), "{name}: wrong visibility for {label}");
+                if action == Some(button) {
+                    UPDATE_ACTIONS.with_borrow_mut(|capture| *capture = Some(Vec::new()));
+                    let result = self.click(label, 0.5);
+                    let actions = UPDATE_ACTIONS.with_borrow_mut(Option::take);
+                    result?;
+                    ensure!(actions.as_deref() == Some(&[button]), "{name}: {label} sent {actions:?}");
+                }
+            }
+            if self.images && matches!(name, "12-update-available" | "13-update-check-failed") {
+                self.cx.capture_screenshot(self.window)?.save(self.out.join(format!("{name}.png")))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn run(args: &[String]) -> Result<()> {
@@ -150,6 +210,7 @@ pub fn run(args: &[String]) -> Result<()> {
     ui.click("Expand", 0.5)?;
     ui.permission(false)?;
     ui.check("08-revoked", [0.25, 0.4, 0.75], true, false)?;
+    ui.updates()?;
     let settings = ui.cx.open_window(size(px(SETTINGS_WIDTH), px(SETTINGS_HEIGHT)), |window, cx| {
         let view = cx.new(|cx| crate::ui::settings::SettingsView::new(ui.controller.clone(), window, cx));
         cx.new(|cx| Root::new(view, window, cx))

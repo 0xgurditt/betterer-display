@@ -41,3 +41,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run Rust tests and the GPUI journey without Metal screenshots
         run: .agents/skills/verify-b-d/scripts/verify.sh ci
+      - name: Verify the updater in a packaged DMG
+        run: bash scripts/verify_updater.sh

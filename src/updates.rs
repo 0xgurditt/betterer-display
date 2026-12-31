@@ -18,6 +18,28 @@ pub enum Status {
 
 impl gpui::Global for Status {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Check,
+    Install,
+}
+
+impl Action {
+    pub fn run(self) {
+        #[cfg(feature = "verify-ui")]
+        if crate::verify::record_update_action(self) {
+            return;
+        }
+
+        unsafe {
+            match self {
+                Self::Check => bd_update_check(),
+                Self::Install => bd_update_install(),
+            }
+        }
+    }
+}
+
 unsafe extern "C" {
     fn bd_installed_version() -> *const c_char;
     fn bd_update_start(callback: extern "C" fn(c_int, *const c_char));
@@ -39,14 +61,6 @@ pub fn installed_version() -> &'static str {
 
 pub fn start() {
     unsafe { bd_update_start(report) };
-}
-
-pub fn check() {
-    unsafe { bd_update_check() };
-}
-
-pub fn install() {
-    unsafe { bd_update_install() };
 }
 
 extern "C" fn report(status: c_int, version: *const c_char) {
