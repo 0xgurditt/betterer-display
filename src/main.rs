@@ -10,6 +10,7 @@ mod live;
 mod media_keys;
 mod settings;
 mod ui;
+mod updates;
 #[cfg(feature = "verify-ui")]
 mod verify;
 mod virtual_display;

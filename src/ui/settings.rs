@@ -1,7 +1,8 @@
 //! Settings window.
 
 use gpui::{
-    App, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window, div, prelude::FluentBuilder,
+    App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Subscription, Window, div, prelude::FluentBuilder,
 };
 use gpui_component::{
     ActiveTheme, StyledExt,
@@ -12,6 +13,7 @@ use gpui_component::{
 use crate::controller::Controller;
 use crate::media_keys::MediaKeys;
 use crate::settings::Settings;
+use crate::updates;
 
 pub const SETTINGS_WIDTH: f32 = 480.;
 pub const SETTINGS_HEIGHT: f32 = 620.;
@@ -55,14 +57,15 @@ impl SettingsView {
                     .v_flex()
                     .flex_1()
                     .min_w_0()
+                    .whitespace_normal()
                     .gap_0p5()
                     .child(div().text_sm().font_medium().child(title))
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(description)),
             )
-            .child(Switch::new(id).checked(checked).on_click(move |on, _, cx| {
+            .child(div().flex_shrink_0().child(Switch::new(id).checked(checked).on_click(move |on, _, cx| {
                 let on = *on;
                 controller.update(cx, |c, cx| c.update_settings(|s| apply(s, on), cx));
-            }))
+            })))
     }
 }
 
@@ -85,9 +88,16 @@ impl Render for SettingsView {
         };
 
         let cli_path = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+        let cli = div();
+        #[cfg(feature = "verify-ui")]
+        let cli = cli.on_children_prepainted(|children, _, _| {
+            if let Some(bounds) = children.first() {
+                crate::verify::record("Command line", *bounds);
+            }
+        });
 
-        div()
-            .size_full()
+        let content = div()
+            .w_full()
             .text_color(theme.foreground)
             .v_flex()
             .gap_1()
@@ -100,7 +110,7 @@ impl Render for SettingsView {
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .pb_2()
-                    .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                    .child(format!("Version {}", updates::installed_version())),
             )
             .child(
                 div()
@@ -113,6 +123,7 @@ impl Render for SettingsView {
                             .v_flex()
                             .flex_1()
                             .min_w_0()
+                            .whitespace_normal()
                             .gap_0p5()
                             .child(div().text_sm().font_medium().child("Launch at login"))
                             .child(
@@ -122,10 +133,12 @@ impl Render for SettingsView {
                                     .child("Start BettererDisplay when you log in (works from the installed app)."),
                             ),
                     )
-                    .child(Switch::new("login").checked(login_item).on_click(move |on, _, cx| {
-                        let on = *on;
-                        login_controller.update(cx, |c, cx| c.set_login_item(on, cx));
-                    })),
+                    .child(div().flex_shrink_0().child(Switch::new("login").checked(login_item).on_click(
+                        move |on, _, cx| {
+                            let on = *on;
+                            login_controller.update(cx, |c, cx| c.set_login_item(on, cx));
+                        },
+                    ))),
             )
             .child(self.toggle(
                 "media-keys",
@@ -184,20 +197,26 @@ impl Render for SettingsView {
                         .p_3()
                         .rounded_lg()
                         .bg(theme.foreground.opacity(0.06))
-                        .child(div().flex_1().min_w_0().text_xs().child(ax_status))
+                        .child(div().flex_1().min_w_0().whitespace_normal().text_xs().child(ax_status))
                         .when(media_keys.needs_access(), |el| {
-                            el.child(Button::new("ax").primary().label("Grant Access").on_click(move |_, _, cx| {
-                                ax_controller.update(cx, |c, cx| c.request_accessibility(cx));
-                            }))
+                            el.child(div().flex_shrink_0().child(
+                                Button::new("ax").primary().label("Grant Access").on_click(move |_, _, cx| {
+                                    ax_controller.update(cx, |c, cx| c.request_accessibility(cx));
+                                }),
+                            ))
                         }),
                 )
             })
             .child(
-                div()
-                    .mt_3()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(format!("Command line: {cli_path} help")),
-            )
+                cli.mt_3().child(
+                    div()
+                        .text_xs()
+                        .whitespace_normal()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("Command line: {cli_path} help")),
+                ),
+            );
+
+        div().id("settings-scroll").size_full().overflow_y_scroll().child(content)
     }
 }

@@ -23,6 +23,7 @@ use crate::app::{self, Command, RunCommand, Shell};
 use crate::controller::{BrightnessSource, Controller, DisplayState, Kind};
 use crate::ddc;
 use crate::ffi;
+use crate::updates::{self, Action as UpdateAction, Status as UpdateStatus};
 
 pub const PANEL_WIDTH: f32 = 360.0;
 const CORNER_RADIUS: f64 = 18.0;
@@ -1140,6 +1141,67 @@ impl Render for Panel {
         // Footer: optional sections, then an explicit quit like other menu bar apps.
         let virtual_toggle = self.controller.clone();
         let presets_toggle = self.controller.clone();
+        let update_status = cx.try_global::<UpdateStatus>().unwrap_or(&UpdateStatus::Unavailable);
+        let (message, action) = match update_status {
+            UpdateStatus::Unavailable => (None, None),
+            UpdateStatus::Idle => (None, Some(UpdateAction::Check)),
+            UpdateStatus::Checking => (Some("Checking for updates…".into()), None),
+            UpdateStatus::Current => (Some("No update available".into()), Some(UpdateAction::Check)),
+            UpdateStatus::Available(version) => {
+                (Some(format!("Version {version} available")), Some(UpdateAction::Install))
+            }
+            UpdateStatus::Downloading => (Some("Downloading update…".into()), None),
+            UpdateStatus::Installing => (Some("Installing and restarting…".into()), None),
+            UpdateStatus::CheckFailed => (Some("Couldn’t check for updates".into()), Some(UpdateAction::Check)),
+            UpdateStatus::InstallFailed(version) => {
+                (Some(format!("Couldn’t install {version}")), Some(UpdateAction::Install))
+            }
+        };
+        let version = format!("v{}", updates::installed_version());
+        let details = div();
+        #[cfg(feature = "verify-ui")]
+        let details = details.on_children_prepainted({
+            let version = version.clone();
+            let message = message.clone();
+            move |children, _, _| {
+                if let Some(bounds) = children.first() {
+                    crate::verify::record(&version, *bounds);
+                }
+                if let (Some(message), Some(bounds)) = (&message, children.get(1)) {
+                    crate::verify::record(message, *bounds);
+                }
+            }
+        });
+        let update_row = div()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_1()
+            .child(
+                details
+                    .v_flex()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(div().child(version))
+                    .children(message.map(|text| div().child(text))),
+            )
+            .children(action.map(|action| {
+                let (button, label) = match action {
+                    UpdateAction::Install => (Button::new("install-update").primary(), "Update & Restart"),
+                    UpdateAction::Check => (Button::new("check-updates").ghost(), "Check for Updates"),
+                };
+                let control = div();
+                #[cfg(feature = "verify-ui")]
+                let control = control.on_children_prepainted(move |children, _, _| {
+                    if let Some(bounds) = children.first() {
+                        crate::verify::record(label, *bounds);
+                    }
+                });
+                control.child(button.small().label(label).on_click(move |_, _, _| action.run()))
+            }));
+
         content = content.child(
             div()
                 .v_flex()
@@ -1165,17 +1227,19 @@ impl Render for Panel {
                     move |on, cx| presets_toggle.update(cx, |c, cx| c.update_settings(|s| s.show_presets = on, cx)),
                 )),
         );
-        content = content.child(
-            div().h_flex().items_center().child(
-                Self::list_row("quit-row".into(), p)
-                    .flex_1()
-                    .cursor_pointer()
-                    .on_click(|_, _, cx| app::quit(cx))
-                    .child(Icon::new(IconName::Power).small().text_color(p.muted))
-                    .child(div().flex_1().text_sm().child("Quit BettererDisplay"))
-                    .child(div().text_xs().text_color(p.muted).child("⌘Q")),
-            ),
-        );
+        content = content
+            .child(
+                div().h_flex().items_center().child(
+                    Self::list_row("quit-row".into(), p)
+                        .flex_1()
+                        .cursor_pointer()
+                        .on_click(|_, _, cx| app::quit(cx))
+                        .child(Icon::new(IconName::Power).small().text_color(p.muted))
+                        .child(div().flex_1().text_sm().child("Quit BettererDisplay"))
+                        .child(div().text_xs().text_color(p.muted).child("⌘Q")),
+                ),
+            )
+            .child(update_row);
 
         // Measure the natural content height and size the window to fit.
         let max_height = self.max_height;

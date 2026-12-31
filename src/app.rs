@@ -15,6 +15,7 @@ use crate::events::{self, Event};
 use crate::ffi;
 use crate::ui::panel::{PANEL_WIDTH, Panel};
 use crate::ui::settings::{SETTINGS_HEIGHT, SETTINGS_WIDTH, SettingsView};
+use crate::updates;
 
 /// A deferred menu command; native menu items dispatch [`RunCommand`] with
 /// an index into [`Shell::commands`].
@@ -81,6 +82,7 @@ pub fn run() {
 
         cg::register_reconfiguration_callback(events::reconfiguration_callback);
         ffi::install_status_item(events::status_callback);
+        updates::start();
 
         if std::env::var_os("BD_OPEN_PANEL").is_some() {
             // Development aid: open the panel without clicking the status item.
@@ -102,6 +104,10 @@ fn dispatch(event: Event, cx: &mut App) {
     match event {
         Event::StatusClicked { display, x, y, w, h } => toggle_panel(display, x, y, w, h, cx),
         Event::OutsideClick => close_panel(cx),
+        Event::Update(status) => {
+            cx.set_global(status);
+            cx.refresh_windows();
+        }
         other => {
             let controller = cx.global::<Shell>().controller.clone();
             controller.update(cx, |c, cx| c.handle_event(other, cx));
