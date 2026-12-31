@@ -68,7 +68,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build DMG
+      - name: Build updater-enabled DMG
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_FEED_URL: https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml
         run: scripts/make_dmg.sh
 
       # The DMG build updates Cargo.lock for the generated release version.
@@ -78,15 +81,23 @@ jobs:
       - name: Verify release bundle and Accessibility probe
         run: scripts/verify_release.sh
 
+      - name: Generate signed update feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          bash scripts/make_appcast.sh "build/BettererDisplay-$VERSION.dmg" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
+
       - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: BettererDisplay ${{ steps.version.outputs.tag }}
-          files: build/BettererDisplay-${{ steps.version.outputs.version }}.dmg
-          generate_release_notes: true
-          body: |
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cat > build/release-notes.md <<'EOF'
             ## Install
 
             1. Download **BettererDisplay-${{ steps.version.outputs.version }}.dmg** below and open it.
@@ -97,3 +108,7 @@ jobs:
                ```
 
             Requires an Apple Silicon Mac on macOS 14 or later.
+          EOF
+          gh release create "$TAG" "build/BettererDisplay-$VERSION.dmg" build/appcast.xml \
+            --target "$GITHUB_SHA" --title "BettererDisplay $TAG" --latest \
+            --generate-notes --notes-file build/release-notes.md

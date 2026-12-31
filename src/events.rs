@@ -22,6 +22,7 @@ pub enum Event {
     Reconfigured,
     DdcRead { display: u32, code: u8, result: ReadResult },
     OutsideClick,
+    Update(crate::updates::Status),
 }
 
 static SENDER: OnceLock<async_channel::Sender<Event>> = OnceLock::new();

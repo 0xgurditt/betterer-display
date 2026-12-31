@@ -23,6 +23,7 @@ use crate::app::{self, Command, RunCommand, Shell};
 use crate::controller::{BrightnessSource, Controller, DisplayState, Kind};
 use crate::ddc;
 use crate::ffi;
+use crate::updates::{self, Status as UpdateStatus};
 
 pub const PANEL_WIDTH: f32 = 360.0;
 const CORNER_RADIUS: f64 = 18.0;
@@ -1140,6 +1141,49 @@ impl Render for Panel {
         // Footer: optional sections, then an explicit quit like other menu bar apps.
         let virtual_toggle = self.controller.clone();
         let presets_toggle = self.controller.clone();
+        let update_status = cx.try_global::<UpdateStatus>().unwrap_or(&UpdateStatus::Unavailable);
+        let (message, update_button) = match update_status {
+            UpdateStatus::Unavailable => (None, None),
+            UpdateStatus::Idle => (None, Some(false)),
+            UpdateStatus::Checking => (Some("Checking for updates…".into()), None),
+            UpdateStatus::Current => (Some("No update available".into()), Some(false)),
+            UpdateStatus::Available(version) => (Some(format!("Version {version} available")), Some(true)),
+            UpdateStatus::Downloading => (Some("Downloading update…".into()), None),
+            UpdateStatus::Installing => (Some("Installing and restarting…".into()), None),
+            UpdateStatus::CheckFailed => (Some("Couldn’t check for updates".into()), Some(false)),
+            UpdateStatus::InstallFailed(version) => (Some(format!("Couldn’t install {version}")), Some(true)),
+        };
+        let update_row = div()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_1()
+            .child(
+                div()
+                    .v_flex()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(format!("v{}", updates::installed_version()))
+                    .children(message),
+            )
+            .children(update_button.map(|install| {
+                if install {
+                    Button::new("install-update")
+                        .small()
+                        .primary()
+                        .label("Update & Restart")
+                        .on_click(|_, _, _| updates::install())
+                } else {
+                    Button::new("check-updates")
+                        .small()
+                        .ghost()
+                        .label("Check for Updates")
+                        .on_click(|_, _, _| updates::check())
+                }
+            }));
+
         content = content.child(
             div()
                 .v_flex()
@@ -1165,17 +1209,19 @@ impl Render for Panel {
                     move |on, cx| presets_toggle.update(cx, |c, cx| c.update_settings(|s| s.show_presets = on, cx)),
                 )),
         );
-        content = content.child(
-            div().h_flex().items_center().child(
-                Self::list_row("quit-row".into(), p)
-                    .flex_1()
-                    .cursor_pointer()
-                    .on_click(|_, _, cx| app::quit(cx))
-                    .child(Icon::new(IconName::Power).small().text_color(p.muted))
-                    .child(div().flex_1().text_sm().child("Quit BettererDisplay"))
-                    .child(div().text_xs().text_color(p.muted).child("⌘Q")),
-            ),
-        );
+        content = content
+            .child(
+                div().h_flex().items_center().child(
+                    Self::list_row("quit-row".into(), p)
+                        .flex_1()
+                        .cursor_pointer()
+                        .on_click(|_, _, cx| app::quit(cx))
+                        .child(Icon::new(IconName::Power).small().text_color(p.muted))
+                        .child(div().flex_1().text_sm().child("Quit BettererDisplay"))
+                        .child(div().text_xs().text_color(p.muted).child("⌘Q")),
+                ),
+            )
+            .child(update_row);
 
         // Measure the natural content height and size the window to fit.
         let max_height = self.max_height;

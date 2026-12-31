@@ -49,6 +49,12 @@ This builds `BettererDisplay.app`, copies it to `~/Applications` and launches it
 
 You don't need Xcode; the Xcode Command Line Tools are enough (`xcode-select --install`).
 
+### Updates
+
+Install the first version with in-app updates from GitHub Releases. After that, open the menu bar panel and choose **Update & Restart** when an update is available. The footer shows your installed version and offers **Check for Updates** when no update is known.
+
+The release workflow publishes a signed `appcast.xml` alongside each DMG. It uses the `SPARKLE_PUBLIC_KEY` repository variable and the `SPARKLE_PRIVATE_KEY` Actions secret. To set up a new release repository, use the Sparkle `generate_keys` tool from `bash scripts/fetch_sparkle.sh` to create a key in your login Keychain. Use that tool's `-p` option to get the public key and `-x` to export the private key for the Actions secret. Keep a secure backup of the signing key so installed copies can verify future releases.
+
 > **Coming from BetterDisplay or MonitorControl?** Quit them first. Two apps sending DDC commands to the same monitor will fight each other.
 
 BettererDisplay is an independent project, inspired by [BetterDisplay](https://github.com/waydabber/BetterDisplay), [MonitorControl](https://github.com/MonitorControl/MonitorControl) and [Lunar](https://lunar.fyi), and isn't affiliated with any of them.

@@ -136,3 +136,23 @@ void bd_window_apply_glass(void *ns_view, double corner_radius);
 typedef void (*bd_click_cb)(void);
 void bd_outside_click_monitor_start(bd_click_cb cb);
 void bd_outside_click_monitor_stop(void);
+
+// Release updates. Call from the app's main thread.
+// Keep the status values in sync with src/updates.rs.
+typedef enum {
+    BDUpdateUnavailable,
+    BDUpdateIdle,
+    BDUpdateChecking,
+    BDUpdateCurrent,
+    BDUpdateAvailable,
+    BDUpdateDownloading,
+    BDUpdateInstalling,
+    BDUpdateCheckFailed,
+    BDUpdateInstallFailed,
+} BDUpdateStatus;
+
+typedef void (*bd_update_cb)(int status, const char *version);
+const char *bd_installed_version(void);
+void bd_update_start(bd_update_cb cb);
+void bd_update_check(void);
+void bd_update_install(void);

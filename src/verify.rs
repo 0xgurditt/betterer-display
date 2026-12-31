@@ -179,5 +179,25 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         ensure!(visible != granted, "{label}: unexpected Grant Access visibility");
     }
+    let compact_height = px(360.);
+    let compact_settings = ui.cx.open_window(size(px(SETTINGS_WIDTH), compact_height), |window, cx| {
+        let view = cx.new(|cx| crate::ui::settings::SettingsView::new(ui.controller.clone(), window, cx));
+        cx.new(|cx| Root::new(view, window, cx))
+    })?;
+    ui.window = compact_settings.into();
+    ui.permission(false)?;
+    let position = at("sync", 0.5)?;
+    ui.event(MouseMoveEvent { position, ..Default::default() })?;
+    ui.event(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.), px(-500.))), ..Default::default() })?;
+    for name in ["Grant Access", "Command line"] {
+        let bounds = find(name).with_context(|| format!("missing {name} after scrolling"))?;
+        ensure!(
+            bounds.top() >= px(0.) && bounds.bottom() <= compact_height,
+            "{name} clipped after scrolling: {bounds:?}"
+        );
+    }
+    if images {
+        ui.cx.capture_screenshot(ui.window)?.save(out.join("11-settings-scrolled.png"))?;
+    }
     Ok(())
 }
